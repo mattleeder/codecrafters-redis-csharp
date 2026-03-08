@@ -2,43 +2,62 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
-// You can use print statements as follows for debugging, they'll be visible when running tests.
-Console.WriteLine("Logs from your program will appear here!");
-
-// Uncomment the code below to pass the first stage
-TcpListener server = new(IPAddress.Any, 6379);
-server.Start();
-Console.WriteLine("Server started on port 6379...");
-UTF8Encoding encoding = new(false);
-
-while (true)
+public static class Configuration
 {
-    using TcpClient client = await server.AcceptTcpClientAsync();
-    Console.WriteLine("Client connected: " + client.Client.RemoteEndPoint);
+    public const int PORT = 6379;
+}
+class Server(TcpListener listener, UTF8Encoding encoding)
+{
+    readonly TcpListener server = listener;
+    readonly UTF8Encoding encoding = encoding;
 
-    NetworkStream stream = client.GetStream();
-
-    try
+    public async Task Run()
     {
-        byte[] buffer = new byte[1024];
-        int bytesRead;
+        server.Start();
+        Console.WriteLine("Server started on port 6379...");
 
-        while ((bytesRead = stream.Read(buffer, 0, buffer.Length)) > 0)
+        while (true)
         {
-            string clientMessage = encoding.GetString(buffer, 0, bytesRead);
-            Console.WriteLine("Client sent: " + clientMessage);
+            TcpClient client = await server.AcceptTcpClientAsync();
+            Console.WriteLine("Client connected: " + client.Client.RemoteEndPoint);
 
-            byte[] serverMessage = encoding.GetBytes("+PONG\r\n");
-            stream.Write(serverMessage, 0, serverMessage.Length);
+            _ = HandleClient(client); // run client handler
         }
     }
-    catch (IOException)
+
+    private async Task HandleClient(TcpClient client)
     {
-        Console.WriteLine("Client disconnected.");
-    }
-    finally
-    {
-        client.Close();
+        using (client)
+        {
+            NetworkStream stream = client.GetStream();
+
+            try
+            {
+                byte[] buffer = new byte[1024];
+                int bytesRead;
+
+                while ((bytesRead = await stream.ReadAsync(buffer)) > 0)
+                {
+                    string clientMessage = encoding.GetString(buffer, 0, bytesRead);
+                    Console.WriteLine("Client sent: " + clientMessage);
+
+                    byte[] serverMessage = Encoding.ASCII.GetBytes("+PONG\r\n");
+                    await stream.WriteAsync(serverMessage);
+                }
+            }
+            catch (IOException)
+            {
+                Console.WriteLine("Client disconnected.");
+            }
+        }
     }
 
+    static async Task Main(string[] args)
+    {
+        TcpListener listener = new(IPAddress.Any, Configuration.PORT);
+        UTF8Encoding encoding = new(false);
+
+        Server server = new(listener, encoding);
+        await server.Run();
+    }
 }
