@@ -9,22 +9,36 @@ Console.WriteLine("Logs from your program will appear here!");
 TcpListener server = new(IPAddress.Any, 6379);
 server.Start();
 Console.WriteLine("Server started on port 6379...");
+UTF8Encoding encoding = new(false);
 
 while (true)
 {
-    using TcpClient handler = await server.AcceptTcpClientAsync();
-    Console.WriteLine("Client connected: " + handler.Client.RemoteEndPoint);
+    using TcpClient client = await server.AcceptTcpClientAsync();
+    Console.WriteLine("Client connected: " + client.Client.RemoteEndPoint);
 
-    var stream = handler.GetStream();
+    NetworkStream stream = client.GetStream();
 
-    byte[] buffer = new byte[1024];
-    int bytesRead = stream.Read(buffer, 0, buffer.Length);
+    try
+    {
+        byte[] buffer = new byte[1024];
+        int bytesRead;
 
-    string clientMessage = Encoding.UTF8.GetString(buffer, 0, bytesRead);
-    Console.WriteLine("Client sent: " + clientMessage);
+        while ((bytesRead = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            string clientMessage = encoding.GetString(buffer, 0, bytesRead);
+            Console.WriteLine("Client sent: " + clientMessage);
 
-    byte[] serverMessage = Encoding.UTF8.GetBytes("+PONG\r\n");
-    stream.Write(serverMessage, 0, serverMessage.Length);
+            byte[] serverMessage = encoding.GetBytes("+PONG\r\n");
+            stream.Write(serverMessage, 0, serverMessage.Length);
+        }
+    }
+    catch (IOException)
+    {
+        Console.WriteLine("Client disconnected.");
+    }
+    finally
+    {
+        client.Close();
+    }
 
-    handler.Close(); // close after ping
 }
