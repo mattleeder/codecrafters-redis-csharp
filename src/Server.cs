@@ -8,14 +8,12 @@ class Server
     private readonly TcpListener server;
     private readonly UTF8Encoding encoding;
     private readonly RespReader respReader;
-    private readonly Boolean debugMode;
 
-    public Server(TcpListener listener, UTF8Encoding encoding, RespReader respReader, Boolean debugMode)
+    public Server(TcpListener listener, UTF8Encoding encoding, RespReader respReader)
     {
         this.server = listener;
         this.encoding = encoding;
         this.respReader = respReader;
-        this.debugMode = debugMode;
     }
 
     private async Task HandleBadClientMessage(TcpClient client, Stream stream, Exception exception)
@@ -40,21 +38,11 @@ class Server
         }
     }
 
-    private bool IsDataAvailable(Stream stream)
-    {
-        // @TODO: this is gross
-        bool isAvailable = (debugMode && ((DebugNetworkStream)stream).DataAvailable)
-                        || !debugMode && ((NetworkStream)stream).DataAvailable;
-
-        Console.WriteLine($"IsDataAvailable: ${isAvailable}");
-        return isAvailable;
-    }
-
     private async Task HandleClient(TcpClient client)
     {
         using (client)
         {
-            Stream rawStream = debugMode 
+            Stream rawStream = Configuration.Debug 
             ? new DebugNetworkStream(client.GetStream())
             : client.GetStream();
 
@@ -64,7 +52,7 @@ class Server
             {   
                 try
                 {
-                    if (debugMode)
+                    if (Configuration.Debug )
                     {
                         ((DebugNetworkStream)rawStream).PrintNewCapturedBytes();
                     }
@@ -72,7 +60,10 @@ class Server
                     RespValue? value = await respReader.ReadValue(stream);
                     
                     if (value == null)
-                        continue;
+                    {   
+                        Console.WriteLine("Client disconnected.");
+                        break;
+                    }
 
                     ICommand command = CommandParser.Parse(value);
                     string serverMessage = command.Execute();
@@ -86,14 +77,17 @@ class Server
                 catch (IOException)
                 {
                     Console.WriteLine("Client disconnected.");
+                    break;
                 }
                 catch (RespReaderException exception)
                 {
                     await HandleBadClientMessage(client, rawStream, exception);
+                    break;
                 }
                 catch (CommandParserException exception)
                 {
                     await HandleBadClientMessage(client, rawStream, exception);
+                    break;
                 }
             }
         }

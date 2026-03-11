@@ -2,84 +2,113 @@ using System.Numerics;
 using System.Text;
 
 namespace RedisClone;
-abstract class RespValue {}
 
-class RespSimpleString : RespValue { 
-    public string Value;
+abstract class RespValue { }
 
-    public RespSimpleString(string value) {
-        this.Value = value;
-    }
-}
-class RespSimpleError : RespValue { 
-    public string Value;
+class RespSimpleString : RespValue
+{
+    public string Value { get; }
 
-    public RespSimpleError(string value) {
-        this.Value = value;
-    }
-}
-class RespInteger : RespValue { 
-    public long Value;
-
-    public RespInteger(long value)  {
-        this.Value = value;
-    }
-}
-class RespBulkString : RespValue { 
-    public string Value;
-
-    public RespBulkString(string value) {
-        this.Value = value;
-    }
-}
-class RespArray : RespValue { 
-    public List<RespValue> Elements;
-
-    public RespArray(List<RespValue> Elements) {
-        this.Elements = Elements;
-    }
-}
-class RespNull : RespValue { 
-    public RespNull()
+    public RespSimpleString(string value)
     {
-        
+        Value = value;
     }
 }
-class RespBoolean : RespValue { 
-    public bool Boolean;
 
-    public RespBoolean(bool boolean)  {
-        this.Boolean = boolean;
+class RespSimpleError : RespValue
+{
+    public string Value { get; }
+
+    public RespSimpleError(string value)
+    {
+        Value = value;
     }
 }
-class RespDouble : RespValue { 
-    public double Value;
 
-    public RespDouble(double value) {
-        this.Value = value;
+class RespInteger : RespValue
+{
+    public long Value { get; }
+
+    public RespInteger(long value)
+    {
+        Value = value;
     }
 }
-class RespBigNumber : RespValue { 
-    public BigInteger Value;
 
-    public RespBigNumber(BigInteger value) {
-        this.Value = value;
+class RespBulkString : RespValue
+{
+    public string Value { get; }
+
+    public RespBulkString(string value)
+    {
+        Value = value;
     }
 }
-class RespBulkError : RespValue { 
-    public string Value;
 
-    public RespBulkError(string value) {
-        this.Value = value;
+class RespArray : RespValue
+{
+    public IReadOnlyList<RespValue> Elements { get; }
+
+    public RespArray(List<RespValue> elements)
+    {
+        Elements = elements.AsReadOnly();
     }
 }
-class RespVerbatimString : RespValue { 
-    public string Encoding; 
-    public string Value;
 
-    public RespVerbatimString(string encoding, string value) {
-        this.Encoding = encoding;
-        this.Value = value;
+class RespNull : RespValue
+{
+    // Nothing to store
+}
+
+class RespBoolean : RespValue
+{
+    public bool Value { get; }
+
+    public RespBoolean(bool value)
+    {
+        Value = value;
+    }
+}
+
+class RespDouble : RespValue
+{
+    public double Value { get; }
+
+    public RespDouble(double value)
+    {
+        Value = value;
+    }
+}
+
+class RespBigNumber : RespValue
+{
+    public BigInteger Value { get; }
+
+    public RespBigNumber(BigInteger value)
+    {
+        Value = value;
+    }
+}
+
+class RespBulkError : RespValue
+{
+    public string Value { get; }
+
+    public RespBulkError(string value)
+    {
+        Value = value;
+    }
+}
+
+class RespVerbatimString : RespValue
+{
+    public string Encoding { get; }
+    public string Value { get; }
+
+    public RespVerbatimString(string encoding, string value)
+    {
+        Encoding = encoding;
+        Value = value;
     }
 }
 
@@ -208,7 +237,7 @@ class RespReader
         {
             return null;
         }
-        
+
         Console.WriteLine($"prefix: {prefixInt}('{prefix}')");
 
         return prefix switch

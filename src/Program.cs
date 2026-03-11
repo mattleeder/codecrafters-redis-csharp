@@ -19,7 +19,7 @@ class Program
         UTF8Encoding encoding = new(false);
         RespReader respReader = new(encoding);
 
-        Server server = new(listener, encoding, respReader, Configuration.Debug);
+        Server server = new(listener, encoding, respReader);
         await server.Run();
     }
 }

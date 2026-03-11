@@ -1,7 +1,8 @@
 namespace RedisClone;
 
 // @TODO: need to inherit from stream and pass through
-public class SimpleBufferedStream
+// @TODO: fill buffer in background instead of waiting for calls
+class SimpleBufferedStream
 {
     private readonly Stream stream;
     private readonly byte[] buffer;

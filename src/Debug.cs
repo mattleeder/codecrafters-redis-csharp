@@ -1,12 +1,11 @@
 using System.Net.Sockets;
-using System.Threading.Tasks;
 
 namespace RedisClone;
 
 public class DebugNetworkStream : Stream
 {
-    private NetworkStream networkStream;
-    private MemoryStream memoryStream;
+    private readonly NetworkStream networkStream;
+    private readonly MemoryStream memoryStream;
     private long printCursor = 0;
     private int readHead = 0;
     
@@ -14,7 +13,6 @@ public class DebugNetworkStream : Stream
     {
         this.networkStream = networkStream;
         this.memoryStream = new();
-        ReadFromNetwork();
     }
 
     private int ReadFromNetwork(int minBytes = 0)
@@ -23,48 +21,15 @@ public class DebugNetworkStream : Stream
         byte[] buffer = new byte[bufferSize];
         int totalRead = 0;
 
-        // Read all available bytes
         memoryStream.Position = memoryStream.Length;
-        while (networkStream.DataAvailable)
+
+        // Read all available data
+        // If minBytes requested, block until at least minBytes read or until stream ends
+        while (networkStream.DataAvailable ||  totalRead < minBytes)
         {
-            int bytesRead = networkStream.Read(buffer, 0, buffer.Length);
-            if (bytesRead == 0) return 0; // End of stream
+            int bytesRead = networkStream.Read(buffer, 0, buffer.Length); // Blocking
+            if (bytesRead == 0) break; // End of stream
             memoryStream.Write(buffer, 0, bytesRead);
-            totalRead += bytesRead;
-        }
-
-        // If minBytes requested, block until at least one byte
-        if (minBytes > 0 && totalRead < minBytes)
-        {
-            int bytesRead = networkStream.Read(buffer, 0, buffer.Length);
-            memoryStream.Write(buffer, 0, bytesRead);
-            totalRead += bytesRead;
-        }
-
-        return totalRead;
-    }
-
-    private async Task<int> ReadFromNetworkAsync(int minBytes = 0)
-    {
-        const int bufferSize = Configuration.DebugNetworkStreamBufferSize;
-        byte[] buffer = new byte[bufferSize];
-        int totalRead = 0;
-
-        // Read all available bytes
-        memoryStream.Position = memoryStream.Length;
-        while (networkStream.DataAvailable)
-        {
-            int bytesRead = await networkStream.ReadAsync(buffer);
-            if (bytesRead == 0) return 0; // End of stream
-            await memoryStream.WriteAsync(buffer.AsMemory(0, bytesRead));
-            totalRead += bytesRead;
-        }
-
-        // If minBytes requested, block until at least one byte
-        if (minBytes > 0 && totalRead < minBytes)
-        {
-            int bytesRead = await networkStream.ReadAsync(buffer);
-            await memoryStream.WriteAsync(buffer.AsMemory(0, bytesRead));
             totalRead += bytesRead;
         }
 
@@ -77,40 +42,17 @@ public class DebugNetworkStream : Stream
         memoryStream.Position = readHead;
         int bytesRead = memoryStream.Read(buffer, offset, count);
 
-        // If memoryStream is empty, read at least one byte from the network
+        // If memoryStream is empty, block until at least one byte read from the network
         if (bytesRead == 0)
         {
             ReadFromNetwork(minBytes: 1);
+            memoryStream.Position = readHead;
             bytesRead = memoryStream.Read(buffer, offset, count);
         }
 
         readHead += bytesRead;
 
         return bytesRead;
-    }
-
-    public new async Task<int> ReadAsync(byte[] buffer, int offset, int count)
-    {
-        // First, try to serve bytes already in memoryStream
-        memoryStream.Position = readHead;
-        int bytesRead = await memoryStream.ReadAsync(buffer.AsMemory(offset, count));
-
-        // If memoryStream is empty, read at least one byte from the network
-        if (bytesRead == 0)
-        {
-            await ReadFromNetworkAsync(minBytes: 1);
-            bytesRead = await memoryStream.ReadAsync(buffer.AsMemory(offset, count));
-        }
-
-        readHead += bytesRead;
-
-        return bytesRead;
-    }
-
-    public override int ReadByte()
-    {
-        memoryStream.Position = readHead++;
-        return memoryStream.ReadByte();
     }
 
     public override void Write(byte[] buffer, int offset, int count)
