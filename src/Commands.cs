@@ -86,7 +86,7 @@ class GetCommand : ICommand
         context.Database.TryGet(key, out string? value);
         if (value == null)
             return RespWriter.WriteBulkString(null, context.Encoding); // Null bulk
-        return RespWriter.WriteSimpleString("OK", context.Encoding);
+        return RespWriter.WriteBulkString(value, context.Encoding);
     }
 }
 

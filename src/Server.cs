@@ -68,12 +68,10 @@ class Server
                     }
 
                     ICommand command = CommandParser.Parse(value);
-                    string serverMessage = command.Execute(context);
+                    byte[] serverMessage = command.Execute(context);
+                    await rawStream.WriteAsync(serverMessage);
 
-                    Console.WriteLine("Server response: " + serverMessage);
-
-                    byte[] serverMessageBytes = encoding.GetBytes(serverMessage);
-                    await rawStream.WriteAsync(serverMessageBytes);
+                    Console.WriteLine("Server response: " + encoding.GetString(serverMessage));
 
                 }
                 catch (IOException)
