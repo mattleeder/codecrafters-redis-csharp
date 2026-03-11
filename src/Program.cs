@@ -18,8 +18,10 @@ class Program
         TcpListener listener = new(IPAddress.Any, Configuration.Port);
         UTF8Encoding encoding = new(false);
         RespReader respReader = new(encoding);
+        RedisDatabase database = new();
+        RedisContext context = new(database, encoding);
 
-        Server server = new(listener, encoding, respReader);
+        Server server = new(listener, encoding, respReader, context);
         await server.Run();
     }
 }

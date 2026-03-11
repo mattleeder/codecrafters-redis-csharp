@@ -37,9 +37,9 @@ class RespInteger : RespValue
 
 class RespBulkString : RespValue
 {
-    public string Value { get; }
+    public string? Value { get; }
 
-    public RespBulkString(string value)
+    public RespBulkString(string? value)
     {
         Value = value;
     }
@@ -47,7 +47,7 @@ class RespBulkString : RespValue
 
 class RespArray : RespValue
 {
-    public IReadOnlyList<RespValue> Elements { get; }
+    public IReadOnlyList<RespValue>? Elements { get; }
 
     public RespArray(List<RespValue> elements)
     {

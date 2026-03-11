@@ -8,12 +8,14 @@ class Server
     private readonly TcpListener server;
     private readonly UTF8Encoding encoding;
     private readonly RespReader respReader;
+    private readonly RedisContext context;
 
-    public Server(TcpListener listener, UTF8Encoding encoding, RespReader respReader)
+    public Server(TcpListener listener, UTF8Encoding encoding, RespReader respReader, RedisContext context)
     {
         this.server = listener;
         this.encoding = encoding;
         this.respReader = respReader;
+        this.context = context;
     }
 
     private async Task HandleBadClientMessage(TcpClient client, Stream stream, Exception exception)
@@ -66,7 +68,7 @@ class Server
                     }
 
                     ICommand command = CommandParser.Parse(value);
-                    string serverMessage = command.Execute();
+                    string serverMessage = command.Execute(context);
 
                     Console.WriteLine("Server response: " + serverMessage);
 

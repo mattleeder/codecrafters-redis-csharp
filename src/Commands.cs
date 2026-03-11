@@ -2,7 +2,7 @@ namespace RedisClone;
 
 interface ICommand
 {
-    string Execute();
+    byte[] Execute(RedisContext context);
 }
 
 class CommandRegistryException : Exception
@@ -12,13 +12,15 @@ class CommandRegistryException : Exception
 
 static class CommandRegistry
 {
-    private static readonly Dictionary<string, Func<List<string>, ICommand>> registry = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, Func<string[], ICommand>> registry = new(StringComparer.OrdinalIgnoreCase)
     {
         {"PING", args => new PingCommand(args) },
-        {"ECHO", args => new EchoCommand(args) }
+        {"ECHO", args => new EchoCommand(args) },
+        {"SET",  args => new SetCommand(args) },
+        {"GET",  args => new GetCommand(args) }
     };
 
-    public static ICommand Create(string commandName, List<string> args)
+    public static ICommand Create(string commandName, string[] args)
     {
         if (!registry.TryGetValue(commandName, out var factory) || factory == null)
             throw new CommandRegistryException($"Unknown command: {commandName}");
@@ -29,28 +31,62 @@ static class CommandRegistry
 
 class PingCommand : ICommand
 {
-    private readonly List<string> args;
-    public PingCommand(List<string> args)
+    public PingCommand(string[] args)
     {
-        this.args = args;
+        if (args.Length != 0) throw new CommandParserException("PING takes no arguments.");
     }
-    public string Execute()
+    public byte[] Execute(RedisContext context)
     {
-        return "+PONG\r\n";
+        return RespWriter.WriteSimpleString("PONG", context.Encoding);
     }
 }
 
 class EchoCommand : ICommand
 {
-    private readonly List<string> args;
-    public EchoCommand(List<string> args)
+    private readonly string[] args;
+    public EchoCommand(string[] args)
     {
+        if (args.Length != 1) throw new CommandParserException("ECHO requires 1 argument.");
         this.args = args;
     }
-    public string Execute()
+    public byte[] Execute(RedisContext context)
     {
-        if (args.Count < 1) throw new CommandParserException("ECHO requires 1 argument.");
-        return "$" + args[0].Length + "\r\n" + args[0] + "\r\n";
+        return RespWriter.WriteBulkString(args[0], context.Encoding);
+    }
+}
+
+class SetCommand : ICommand
+{
+    private readonly string[] args;
+    public SetCommand(string[] args)
+    {
+        if (args.Length != 2) throw new CommandParserException("SET requires 2 arguments.");
+        this.args = args;
+    }
+    public byte[] Execute(RedisContext context)
+    {
+        string key = args[0];
+        string value = args[1];
+        context.Database.Set(key, value);
+        return RespWriter.WriteSimpleString("OK", context.Encoding);
+    }
+}
+
+class GetCommand : ICommand
+{
+    private readonly string[] args;
+    public GetCommand(string[] args)
+    {
+        if (args.Length != 1) throw new CommandParserException("GET requires 1 argument.");
+        this.args = args;
+    }
+    public byte[] Execute(RedisContext context)
+    {
+        string key = args[0];
+        context.Database.TryGet(key, out string? value);
+        if (value == null)
+            return RespWriter.WriteBulkString(null, context.Encoding); // Null bulk
+        return RespWriter.WriteSimpleString("OK", context.Encoding);
     }
 }
 
@@ -72,22 +108,22 @@ static class CommandParser
         };
     }
 
-    private static List<string> ExtractTokens(RespValue respValue)
+    private static string[] ExtractTokens(RespValue respValue)
     {
         switch(respValue)
         {
             case RespSimpleString simpleString:
-                return new List<string>{ simpleString.Value };
+                return new string[]{ simpleString.Value };
 
             case RespInteger respInteger:
-                return new List<string>{ ConvertToString(respInteger) };
+                return new string[]{ ConvertToString(respInteger) };
 
             case RespBulkString bulkString:
-                return new List<string>{ bulkString.Value };
+                return new string[]{ bulkString.Value };
 
             case RespArray array:
                 if (array.Elements.Count == 0) throw new CommandParserException("Command array cannot be empty");
-                return array.Elements.Select(ConvertToString).ToList();
+                return array.Elements.Select(ConvertToString).ToArray();
 
             default:
                 throw new CommandParserException($"Unsupported argument type {respValue.GetType()}");
@@ -98,9 +134,9 @@ static class CommandParser
 
     public static ICommand Parse(RespValue respValue)
     {
-        List<string> tokens = ExtractTokens(respValue);
+        string[] tokens = ExtractTokens(respValue);
         string command = tokens[0];
-        List<string> args = tokens.Skip(1).ToList();
+        string[] args = tokens[1..];
         return CommandRegistry.Create(command, args);
     }
 }
