@@ -1,0 +1,25 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+namespace RedisClone;
+
+public static class Configuration
+{
+    public const int Port = 6379;
+    public const bool Debug = true;
+    public const int DebugNetworkStreamBufferSize = 1024;
+    public const int RespReaderBufferedStreamSize = 8192;
+}
+class Program
+{
+    static async Task Main()
+    {
+        TcpListener listener = new(IPAddress.Any, Configuration.Port);
+        UTF8Encoding encoding = new(false);
+        RespReader respReader = new(encoding);
+
+        Server server = new(listener, encoding, respReader, Configuration.Debug);
+        await server.Run();
+    }
+}

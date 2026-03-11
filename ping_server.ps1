@@ -12,17 +12,15 @@ try {
 
     Write-Host "Connected to $HostIP on port $Port"
 
-    # Send a PING
-    $writer.WriteLine("PING")
+    # RESP PING
+    $writer.Write("*1`r`n`$4`r`nPING`r`n")
 
     # Wait a short moment to ensure the server can respond
     Start-Sleep -Milliseconds 100
 
     # Read all available lines from the server
-    while ($stream.DataAvailable -or $reader.Peek() -ne -1) {
-        $message = $reader.ReadLine()
-        Write-Host "Server says: $message"
-    }
+    $message = $reader.ReadLine()
+    Write-Host "Server says: $message"
 
     $client.Close()
 }
