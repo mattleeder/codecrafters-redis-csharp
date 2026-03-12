@@ -32,4 +32,22 @@ class RedisDatabase
         value = store.Get(key) as string;
         return value != null;
     }
+
+    public int RPush(string key, List<string> newValues)
+    {
+        // return length of updated/stored list, -1 if value exists but is not list
+        CacheItem? cacheItem = store.GetCacheItem(key);
+        if (cacheItem != null)
+        {
+            // Is value a list
+            if (cacheItem.Value.GetType() != typeof(List<string>))
+            {
+                return -1;
+            }
+            ((List<string>)cacheItem.Value).AddRange(newValues);
+            return ((List<string>)cacheItem.Value).Count;
+        }
+        store.Set(key, newValues, DateTimeOffset.MaxValue);
+        return newValues.Count;
+    }
 }

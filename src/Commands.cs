@@ -1,3 +1,5 @@
+using System.Runtime.Caching;
+
 namespace RedisClone;
 
 interface ICommand
@@ -48,6 +50,14 @@ static class CommandRegistry
             null,
             args => new GetCommand(args)
             )},
+
+        {"RPUSH", new (
+            "RPUSH",
+            2,
+            -1,
+            null,
+            args => new RPushCommand(args)
+        )}
     };
 
     public static CommandInfo GetCommandInfo(string commandName)
@@ -206,6 +216,29 @@ class GetCommand : ICommand
         if (value == null)
             return RespWriter.WriteBulkString(null, context.Encoding); // Null bulk
         return RespWriter.WriteBulkString(value, context.Encoding);
+    }
+}
+
+class RPushCommand : ICommand
+{
+    private readonly string key;
+    private readonly List<string> values;
+    public RPushCommand(string[] args)
+    {
+        // Length must be checked before calling
+        // Mandatory args
+        key = args[0];
+        values = args[1..].ToList();
+    }
+
+    public byte[] Execute(RedisContext context)
+    {
+        int length = context.Database.RPush(key, values);
+        if (length == -1)
+        {
+            return RespWriter.WriteSimpleError($"{key} exists and is not list", context.Encoding);
+        }
+        return RespWriter.WriteInteger(length, context.Encoding);
     }
 }
 
