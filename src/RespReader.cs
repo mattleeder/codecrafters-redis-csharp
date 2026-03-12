@@ -238,8 +238,6 @@ class RespReader
             return null;
         }
 
-        Console.WriteLine($"prefix: {prefixInt}('{prefix}')");
-
         return prefix switch
         {
             '+' => await ReadSimpleString(stream),

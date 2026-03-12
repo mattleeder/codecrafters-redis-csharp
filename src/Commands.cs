@@ -12,20 +12,117 @@ class CommandRegistryException : Exception
 
 static class CommandRegistry
 {
-    private static readonly Dictionary<string, Func<string[], ICommand>> registry = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, CommandInfo> registry = new(StringComparer.OrdinalIgnoreCase)
     {
-        {"PING", args => new PingCommand(args) },
-        {"ECHO", args => new EchoCommand(args) },
-        {"SET",  args => new SetCommand(args) },
-        {"GET",  args => new GetCommand(args) }
+        {"PING", new (
+            "PING",
+            0,
+            0,
+            null,
+            args => new PingCommand(args)
+            )},
+
+        {"ECHO", new (
+            "ECHO",
+            1,
+            1,
+            null,
+            args => new EchoCommand(args)
+            )},
+
+        {"SET", new (
+            "SET",
+            2,
+            4,
+            new CommandFlag[]
+            {
+                new("PX", 1)
+            },
+            args => new SetCommand(args)
+            )},
+
+        {"GET", new (
+            "GET",
+            1,
+            1,
+            null,
+            args => new GetCommand(args)
+            )},
     };
 
-    public static ICommand Create(string commandName, string[] args)
+    public static CommandInfo GetCommandInfo(string commandName)
     {
-        if (!registry.TryGetValue(commandName, out var factory) || factory == null)
+        if (!registry.TryGetValue(commandName, out var commandInfo) || commandInfo == null)
             throw new CommandRegistryException($"Unknown command: {commandName}");
 
-        return factory(args);
+        return commandInfo;
+    }
+}
+
+class FlagParser
+{
+    private readonly Dictionary<string, string[]> parsedFlags = new(StringComparer.OrdinalIgnoreCase);
+
+    public FlagParser(string[] args, CommandFlag[] validFlags)
+    {
+        var argsEnumerator = ((IEnumerable<string>)args).GetEnumerator();
+        while (argsEnumerator.MoveNext())
+        {
+            string arg = argsEnumerator.Current.ToUpperInvariant();
+
+            CommandFlag? flag = validFlags.FirstOrDefault(f => f.Name == arg);
+            if (flag != null)
+            {
+                string[] values = Array.Empty<string>();
+                if (flag.ArgCount > 0)
+                {
+                    values = new string[flag.ArgCount];
+                    for (int i = 0; i < flag.ArgCount; i++)
+                    {
+                        if (!argsEnumerator.MoveNext())
+                            throw new CommandParserException($"{flag.Name} requires {flag.ArgCount} argument(s).");
+                        values[i] = argsEnumerator.Current;
+                    }
+                }
+
+                parsedFlags[flag.Name] = values;
+            }
+        }
+    }
+
+    public bool HasFlag(string name) => parsedFlags.ContainsKey(name);
+
+    public string[] GetFlagValues(string name) => parsedFlags.TryGetValue(name, out var vals) ? vals : Array.Empty<string>();
+}
+
+class CommandFlag
+{
+    // Flags cannot have optinal arguments
+    public string Name { get; }
+    public int ArgCount { get; } // 0 for switch, >0 for args
+
+    public CommandFlag(string name, int argCount)
+    {
+        Name = name.ToUpperInvariant();
+        ArgCount = argCount;
+    }
+}
+
+class CommandInfo
+{
+    public string Name { get; }
+    public int MinArgs { get; }
+    public int MaxArgs { get; } // Includes flags
+    public CommandFlag[] Flags { get; }
+    public Func<string[], ICommand> Factory { get; }
+
+    public CommandInfo(string name, int minArgs, int maxArgs, CommandFlag[]? flags, Func<string[], ICommand> factory)
+    {
+        Name = name;
+        MinArgs = minArgs;
+        MaxArgs = maxArgs;
+        Flags = flags ?? Array.Empty<CommandFlag>();
+        Factory = factory;
     }
 }
 
@@ -33,7 +130,7 @@ class PingCommand : ICommand
 {
     public PingCommand(string[] args)
     {
-        if (args.Length != 0) throw new CommandParserException("PING takes no arguments.");
+        
     }
     public byte[] Execute(RedisContext context)
     {
@@ -43,46 +140,68 @@ class PingCommand : ICommand
 
 class EchoCommand : ICommand
 {
-    private readonly string[] args;
+    private readonly string message;
     public EchoCommand(string[] args)
     {
-        if (args.Length != 1) throw new CommandParserException("ECHO requires 1 argument.");
-        this.args = args;
+        // Length must be checked before calling
+        // Mandatory args
+        message = args[0];
     }
     public byte[] Execute(RedisContext context)
     {
-        return RespWriter.WriteBulkString(args[0], context.Encoding);
+        return RespWriter.WriteBulkString(message, context.Encoding);
     }
 }
 
 class SetCommand : ICommand
 {
-    private readonly string[] args;
+    private readonly string key;
+    private readonly string value;
+    
+    private readonly int? px = null;
     public SetCommand(string[] args)
     {
-        if (args.Length != 2) throw new CommandParserException("SET requires 2 arguments.");
-        this.args = args;
+        // Length must be checked before calling
+        // Mandatory args
+        key = args[0];
+        value = args[1];
+
+        // Parse flags
+        CommandInfo commandInfo = CommandRegistry.GetCommandInfo("SET");
+        FlagParser parsedFlags = new(args[2..], commandInfo.Flags);
+
+        if (parsedFlags.HasFlag("PX"))
+        {
+            string[] pxVals = parsedFlags.GetFlagValues("PX");
+            bool pxParseSuccess = int.TryParse(pxVals[0], out int pxParsed);
+            if (!pxParseSuccess)
+                throw new CommandParserException($"Could not parse {pxVals[0]} to integer.");
+            px = pxParsed;
+        }
     }
     public byte[] Execute(RedisContext context)
     {
-        string key = args[0];
-        string value = args[1];
-        context.Database.Set(key, value);
+        DateTimeOffset expiryTime = px != null
+            ? DateTimeOffset.Now.AddMilliseconds(px.Value)
+            : DateTimeOffset.MaxValue;
+
+        Console.WriteLine(expiryTime);
+        context.Database.Set(key, value, expiryTime);
         return RespWriter.WriteSimpleString("OK", context.Encoding);
     }
 }
 
 class GetCommand : ICommand
 {
-    private readonly string[] args;
+    private readonly string key;
     public GetCommand(string[] args)
     {
-        if (args.Length != 1) throw new CommandParserException("GET requires 1 argument.");
-        this.args = args;
+        // Length must be checked before calling
+        // Mandatory Args
+        key = args[0];
     }
     public byte[] Execute(RedisContext context)
     {
-        string key = args[0];
         context.Database.TryGet(key, out string? value);
         if (value == null)
             return RespWriter.WriteBulkString(null, context.Encoding); // Null bulk
@@ -119,10 +238,13 @@ static class CommandParser
                 return new string[]{ ConvertToString(respInteger) };
 
             case RespBulkString bulkString:
+                if (bulkString.Value == null)
+                    throw new CommandParserException("Command Bulk String cannot be null");
                 return new string[]{ bulkString.Value };
 
             case RespArray array:
-                if (array.Elements.Count == 0) throw new CommandParserException("Command array cannot be empty");
+                if (array == null || array.Elements == null || array!.Elements.Count == 0)
+                    throw new CommandParserException("Command array cannot be empty");
                 return array.Elements.Select(ConvertToString).ToArray();
 
             default:
@@ -135,8 +257,26 @@ static class CommandParser
     public static ICommand Parse(RespValue respValue)
     {
         string[] tokens = ExtractTokens(respValue);
-        string command = tokens[0];
+        string commandName = tokens[0];
         string[] args = tokens[1..];
-        return CommandRegistry.Create(command, args);
+
+        CommandInfo commandInfo = CommandRegistry.GetCommandInfo(commandName);
+
+        if (args.Length > Configuration.MaxCommandArgs)
+        {
+            throw new CommandParserException("Exceeded argument cap");
+        }
+
+        if (args.Length < commandInfo.MinArgs)
+        {
+            throw new CommandParserException($"{commandName} requires at least ${commandInfo.MinArgs} argument(s)");
+        }
+
+        if (commandInfo.MaxArgs != -1 && args.Length > commandInfo.MaxArgs)
+        {
+            throw new CommandParserException($"{commandName} takes at most ${commandInfo.MaxArgs} argument(s)");
+        }
+
+        return commandInfo.Factory(args);
     }
 }

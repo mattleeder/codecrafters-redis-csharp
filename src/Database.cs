@@ -1,6 +1,6 @@
 // In-memory key-value database
-using System.Collections.Concurrent;
 using System.Text;
+using System.Runtime.Caching;
 
 namespace RedisClone;
 
@@ -18,17 +18,18 @@ class RedisContext
 
 class RedisDatabase
 {
-    private readonly ConcurrentDictionary<string, string> store;
+    private readonly MemoryCache store;
 
-    public RedisDatabase() => store = new();
+    public RedisDatabase() => store = MemoryCache.Default;
 
-    public void Set(string key, string value)
+    public void Set(string key, string value, DateTimeOffset expiryTime)
     {
-        store[key] = value;
+        store.Set(key, value, expiryTime);
     }
 
     public bool TryGet(string key, out string? value)
     {
-        return store.TryGetValue(key, out value);
+        value = store.Get(key) as string;
+        return value != null;
     }
 }

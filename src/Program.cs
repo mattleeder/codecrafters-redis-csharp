@@ -10,6 +10,8 @@ public static class Configuration
     public const bool Debug = true;
     public const int DebugNetworkStreamBufferSize = 1024;
     public const int RespReaderBufferedStreamSize = 8192;
+
+    public const int MaxCommandArgs = 1024;
 }
 class Program
 {
