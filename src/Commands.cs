@@ -81,6 +81,14 @@ static class CommandRegistry
             1,
             null,
             args => new LLenCommand(args)
+        )},
+
+        {"LPOP", new (
+            "LPOP",
+            1,
+            1,
+            null,
+            args => new LPopCommand(args)
         )}
     };
 
@@ -338,6 +346,23 @@ class LLenCommand : ICommand
     {
         int length = context.Database.Length(key);
         return RespWriter.WriteInteger(length, context.Encoding);
+    }
+}
+
+class LPopCommand : ICommand
+{
+    private readonly string key;
+    public LPopCommand(string[] args)
+    {
+        // Length must be checked before calling
+        // Mandatory args
+        key = args[0];
+    }
+
+    public byte[] Execute(RedisContext context)
+    {
+        string? value = context.Database.LPop(key);
+        return RespWriter.WriteBulkString(value, context.Encoding);
     }
 }
 

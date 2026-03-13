@@ -110,4 +110,16 @@ class RedisDatabase
         
         return values.Count;
     }
+
+    public string? LPop(string key)
+    {
+        if (store.Get(key) is not List<string> values)
+        {
+            return null;
+        }
+        
+        string value = values[0];
+        values.RemoveAt(0);
+        return value;
+    }
 }
