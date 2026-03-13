@@ -122,7 +122,7 @@ class RedisDatabase
             return new();
         }
         
-        List<string> poppedValues = values[0..(count + 1)];
+        List<string> poppedValues = values[0..count];
         values.RemoveRange(0, count);
         return poppedValues;
     }

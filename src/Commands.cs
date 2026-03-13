@@ -359,12 +359,21 @@ class LPopCommand : ICommand
         // Mandatory args
         key = args[0];
 
-
+        if (args.Length > 1)
+        {
+            bool parseCountSuccess = int.TryParse(args[1], out int countParsed);
+            if (!parseCountSuccess)
+            {
+                throw new CommandParserException($"LPop could not parse {args[1]} at int");
+            }
+            count = countParsed;            
+        }
     }
 
     public byte[] Execute(RedisContext context)
     {
-        List<string> values = context.Database.LPop(key);
+        int popCount = count ?? 1;
+        List<string> values = context.Database.LPop(key, popCount);
         if (values.Count == 1)
         {
             return RespWriter.WriteBulkString(values[0], context.Encoding);
