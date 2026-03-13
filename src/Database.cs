@@ -53,17 +53,32 @@ class RedisDatabase
 
     public List<string> LRange(string key, int start, int stop)
     {
-        Console.WriteLine("LRANGE");
-        if (store.Get(key) is not List<string> values || start > stop)
+        if (store.Get(key) is not List<string> values)
         {
-            Console.WriteLine("LRANGE: return empty");
+            return new();
+        }
+
+        // Convert negative indexes to positive
+        // If negatives are out of range, convert to 0
+        // e.g. If start is -5 but Count is 3, 3-5 < 0, so convert to 0
+        if (start < 0)
+        {
+            start = Math.Max(values.Count + start, 0);
+        }
+
+        if (stop < 0)
+        {
+            stop = Math.Max(values.Count + stop, 0);
+        }
+
+        if(start > stop)
+        {
             return new();
         }
 
         // Stop is inclusive
         int end = Math.Min(stop + 1, values.Count);
 
-        Console.WriteLine("LRANGE: return values");
         return values[start..end];        
     }
 }
