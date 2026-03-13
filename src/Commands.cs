@@ -59,6 +59,14 @@ static class CommandRegistry
             args => new RPushCommand(args)
         )},
 
+        {"LPUSH", new (
+            "LPUSH",
+            2,
+            -1,
+            null,
+            args => new LPushCommand(args)
+        )},
+
         {"LRANGE", new (
             "LRANGE",
             3,
@@ -242,6 +250,29 @@ class RPushCommand : ICommand
     public byte[] Execute(RedisContext context)
     {
         int length = context.Database.RPush(key, values);
+        if (length == -1)
+        {
+            return RespWriter.WriteSimpleError($"{key} exists and is not list", context.Encoding);
+        }
+        return RespWriter.WriteInteger(length, context.Encoding);
+    }
+}
+
+class LPushCommand : ICommand
+{
+    private readonly string key;
+    private readonly List<string> values;
+    public LPushCommand(string[] args)
+    {
+        // Length must be checked before calling
+        // Mandatory args
+        key = args[0];
+        values = args[1..].ToList();
+    }
+
+    public byte[] Execute(RedisContext context)
+    {
+        int length = context.Database.LPush(key, values);
         if (length == -1)
         {
             return RespWriter.WriteSimpleError($"{key} exists and is not list", context.Encoding);
