@@ -19,12 +19,18 @@ class RedisContext
 class RedisDatabase
 {
     private readonly MemoryCache store;
+    private readonly Waiters waiters;
 
-    public RedisDatabase() => store = MemoryCache.Default;
+    public RedisDatabase()
+    {
+        store = MemoryCache.Default;
+        waiters = new();
+    }
 
     public void Set(string key, string value, DateTimeOffset expiryTime)
     {
         store.Set(key, value, expiryTime);
+        waiters.Trigger(key);
     }
 
     public bool TryGet(string key, out string? value)
@@ -48,6 +54,7 @@ class RedisDatabase
             return ((List<string>)cacheItem.Value).Count;
         }
         store.Set(key, newValues, DateTimeOffset.MaxValue);
+        waiters.Trigger(key);
         return newValues.Count;
     }
 
@@ -67,6 +74,7 @@ class RedisDatabase
             return ((List<string>)cacheItem.Value).Count;
         }
         store.Set(key, newValues, DateTimeOffset.MaxValue);
+        waiters.Trigger(key);
         return newValues.Count;
     }
 
@@ -123,16 +131,15 @@ class RedisDatabase
         return poppedValues;
     }
 
-    public async Task<List<string>> BlopAsync(string key)
+    public async Task<List<string>> BlopAsync(string key, int waitTimeMs)
     {
-        TaskCompletionSource<List<string>> task = new();
+        WaiterInfo waiterInfo = new(DateTimeOffset.Now.AddMilliseconds(waitTimeMs));
+        bool shouldLpop = await waiterInfo.WaitForCompletion();
+        if (!shouldLpop)
+        {
+            return LPop(key, 1);
+        }
 
-        CacheEntryChangeMonitor monitor = store.CreateCacheEntryChangeMonitor(new string[] {key});
-        monitor.NotifyOnChanged(state => {
-            Console.WriteLine($"BLOP: added");
-            task.SetResult(LPop(key, 1));
-        });
-
-        return task.Task.Result;
+        return new List<string>();
     }
 }

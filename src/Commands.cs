@@ -404,17 +404,18 @@ class LPopCommand : ICommand
 class BLPopCommand : ICommand
 {
     private readonly string key;
-    private readonly int waitTimeSeconds;
+    private readonly float waitTimeSeconds; //@TODO: float or int?
     public BLPopCommand(string[] args)
     {
         // Length must be checked before calling
         // Mandatory args
         key = args[0];
-        bool parseWaitTimeSecondsSuccess = int.TryParse(args[1], out waitTimeSeconds);
+        bool parseWaitTimeSecondsSuccess = float.TryParse(args[1], out waitTimeSeconds);
         if (!parseWaitTimeSecondsSuccess)
         {
             throw new CommandParserException($"BLPop failed to parse {args[1]} to int");
         }
+        Console.WriteLine($"Wait time {waitTimeSeconds}s");
     }
 
     public async ValueTask<byte[]> Execute(RedisContext context)
@@ -423,7 +424,12 @@ class BLPopCommand : ICommand
 
         if (values.Count == 0)
         {
-            values = await context.Database.BlopAsync(key);
+            int waitTimeMs = (int)Math.Ceiling(waitTimeSeconds * 1000);
+            values = await context.Database.BlopAsync(key, waitTimeMs);
+            if (values.Count == 0)
+            {
+                return RespWriter.WriteArray(null, 2, context.Encoding);
+            }
             
         }
 
