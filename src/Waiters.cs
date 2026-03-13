@@ -23,11 +23,9 @@ class WaiterInfo
         var completedTask = await Task.WhenAny(waitTask, timerTask);
         if (completedTask == waitTask)
         {
-            Console.WriteLine("Wait Task Completed");
             return true;
         } else
         {
-            Console.WriteLine("Delay Task Completed");
             return false;
         }
     }
@@ -49,7 +47,7 @@ class Waiters
         waiterQueue.Enqueue(data);
     }
 
-    public async Task Trigger(string key)
+    public void Trigger(string key)
     {
         bool gotQueue = waiters.TryGetValue(key, out Queue<WaiterInfo>? waiterQueue);
         if (gotQueue)

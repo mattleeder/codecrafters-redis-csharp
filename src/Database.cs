@@ -27,7 +27,7 @@ class RedisDatabase
         waiters = new();
     }
 
-    public void Set(string key, string value, DateTimeOffset expiryTime)
+    public async void Set(string key, string value, DateTimeOffset expiryTime)
     {
         store.Set(key, value, expiryTime);
         waiters.Trigger(key);
