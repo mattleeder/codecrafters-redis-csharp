@@ -76,7 +76,7 @@ class Server
                     }
 
                     ICommand command = CommandParser.Parse(value);
-                    byte[] serverMessage = command.Execute(context);
+                    byte[] serverMessage = await command.Execute(context);
                     await rawStream.WriteAsync(serverMessage);
 
                     Console.WriteLine("Server response: " + encoding.GetString(serverMessage));

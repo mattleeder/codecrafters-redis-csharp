@@ -8,6 +8,7 @@ class RespWriterException : Exception
     public RespWriterException(string message) : base(message) {}
 }
 
+// @TODO: RespWriter should write directly to stream
 // @TODO: Static is fine for now the below are arguments for switching to instanced
 // Could use a constructor to pass encoding
 // Could have reusable buffers

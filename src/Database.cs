@@ -113,10 +113,6 @@ class RedisDatabase
 
     public List<string> LPop(string key, int count = 1)
     {
-        if (count < 1)
-        {
-            throw new CommandParserException("Count must be >= 1");
-        }
         if (store.Get(key) is not List<string> values)
         {
             return new();
@@ -125,5 +121,18 @@ class RedisDatabase
         List<string> poppedValues = values[0..count];
         values.RemoveRange(0, count);
         return poppedValues;
+    }
+
+    public async Task<List<string>> BlopAsync(string key)
+    {
+        TaskCompletionSource<List<string>> task = new();
+
+        CacheEntryChangeMonitor monitor = store.CreateCacheEntryChangeMonitor(new string[] {key});
+        monitor.NotifyOnChanged(state => {
+            Console.WriteLine($"BLOP: added");
+            task.SetResult(LPop(key, 1));
+        });
+
+        return task.Task.Result;
     }
 }

@@ -1,10 +1,11 @@
+using System.Buffers;
 using System.Runtime.Caching;
 
 namespace RedisClone;
 
 interface ICommand
 {
-    byte[] Execute(RedisContext context);
+    ValueTask<byte[]> Execute(RedisContext context);
 }
 
 class CommandRegistryException : Exception
@@ -89,6 +90,14 @@ static class CommandRegistry
             2,
             null,
             args => new LPopCommand(args)
+        )},
+
+        {"BLPOP", new (
+            "BLPOP",
+            2,
+            2,
+            null,
+            args => new BLPopCommand(args)
         )}
     };
 
@@ -174,7 +183,7 @@ class PingCommand : ICommand
     {
         
     }
-    public byte[] Execute(RedisContext context)
+    public async ValueTask<byte[]> Execute(RedisContext context)
     {
         return RespWriter.WriteSimpleString("PONG", context.Encoding);
     }
@@ -189,9 +198,9 @@ class EchoCommand : ICommand
         // Mandatory args
         message = args[0];
     }
-    public byte[] Execute(RedisContext context)
+    public ValueTask<byte[]> Execute(RedisContext context)
     {
-        return RespWriter.WriteBulkString(message, context.Encoding);
+        return new ValueTask<byte[]>(RespWriter.WriteBulkString(message, context.Encoding));
     }
 }
 
@@ -221,7 +230,7 @@ class SetCommand : ICommand
             px = pxParsed;
         }
     }
-    public byte[] Execute(RedisContext context)
+    public ValueTask<byte[]> Execute(RedisContext context)
     {
         DateTimeOffset expiryTime = px != null
             ? DateTimeOffset.Now.AddMilliseconds(px.Value)
@@ -229,7 +238,7 @@ class SetCommand : ICommand
 
         Console.WriteLine(expiryTime);
         context.Database.Set(key, value, expiryTime);
-        return RespWriter.WriteSimpleString("OK", context.Encoding);
+        return new ValueTask<byte[]>(RespWriter.WriteSimpleString("OK", context.Encoding));
     }
 }
 
@@ -242,12 +251,12 @@ class GetCommand : ICommand
         // Mandatory Args
         key = args[0];
     }
-    public byte[] Execute(RedisContext context)
+    public ValueTask<byte[]> Execute(RedisContext context)
     {
         context.Database.TryGet(key, out string? value);
         if (value == null)
-            return RespWriter.WriteBulkString(null, context.Encoding); // Null bulk
-        return RespWriter.WriteBulkString(value, context.Encoding);
+            return new ValueTask<byte[]>(RespWriter.WriteBulkString(null, context.Encoding)); // Null bulk
+        return new ValueTask<byte[]>(RespWriter.WriteBulkString(value, context.Encoding));
     }
 }
 
@@ -263,14 +272,14 @@ class RPushCommand : ICommand
         values = args[1..].ToList();
     }
 
-    public byte[] Execute(RedisContext context)
+    public ValueTask<byte[]> Execute(RedisContext context)
     {
         int length = context.Database.RPush(key, values);
         if (length == -1)
         {
-            return RespWriter.WriteSimpleError($"{key} exists and is not list", context.Encoding);
+            return new ValueTask<byte[]>(RespWriter.WriteSimpleError($"{key} exists and is not list", context.Encoding));
         }
-        return RespWriter.WriteInteger(length, context.Encoding);
+        return new ValueTask<byte[]>(RespWriter.WriteInteger(length, context.Encoding));
     }
 }
 
@@ -286,14 +295,14 @@ class LPushCommand : ICommand
         values = args[1..].ToList();
     }
 
-    public byte[] Execute(RedisContext context)
+    public ValueTask<byte[]> Execute(RedisContext context)
     {
         int length = context.Database.LPush(key, values);
         if (length == -1)
         {
-            return RespWriter.WriteSimpleError($"{key} exists and is not list", context.Encoding);
+            return new ValueTask<byte[]>(RespWriter.WriteSimpleError($"{key} exists and is not list", context.Encoding));
         }
-        return RespWriter.WriteInteger(length, context.Encoding);
+        return new ValueTask<byte[]>(RespWriter.WriteInteger(length, context.Encoding));
     }
 }
 
@@ -319,7 +328,7 @@ class LRangeCommand : ICommand
         }
     }
 
-    public byte[] Execute(RedisContext context)
+    public ValueTask<byte[]> Execute(RedisContext context)
     {
         List<string> values = context.Database.LRange(key, start, stop);
         Console.WriteLine($"values.Count: {values.Count}");
@@ -328,7 +337,7 @@ class LRangeCommand : ICommand
         {
             data.AddRange(RespWriter.WriteBulkString(values[i], context.Encoding));
         }
-        return RespWriter.WriteArray(data.ToArray(), values.Count, context.Encoding);
+        return new ValueTask<byte[]>(RespWriter.WriteArray(data.ToArray(), values.Count, context.Encoding));
     }
 }
 
@@ -342,17 +351,17 @@ class LLenCommand : ICommand
         key = args[0];
     }
 
-    public byte[] Execute(RedisContext context)
+    public ValueTask<byte[]> Execute(RedisContext context)
     {
         int length = context.Database.Length(key);
-        return RespWriter.WriteInteger(length, context.Encoding);
+        return new ValueTask<byte[]>(RespWriter.WriteInteger(length, context.Encoding));
     }
 }
 
 class LPopCommand : ICommand
 {
     private readonly string key;
-    private readonly int? count;
+    private readonly int count = 1;
     public LPopCommand(string[] args)
     {
         // Length must be checked before calling
@@ -361,30 +370,72 @@ class LPopCommand : ICommand
 
         if (args.Length > 1)
         {
-            bool parseCountSuccess = int.TryParse(args[1], out int countParsed);
-            if (!parseCountSuccess)
+            if (!int.TryParse(args[1], out count))
             {
                 throw new CommandParserException($"LPop could not parse {args[1]} at int");
             }
-            count = countParsed;            
+            if (count < 1)
+            {
+                throw new CommandParserException("Count must be >= 1");
+            }          
         }
     }
 
-    public byte[] Execute(RedisContext context)
+    public ValueTask<byte[]> Execute(RedisContext context)
     {
-        int popCount = count ?? 1;
-        List<string> values = context.Database.LPop(key, popCount);
+        List<string> values = context.Database.LPop(key, count);
         if (values.Count == 1)
         {
-            return RespWriter.WriteBulkString(values[0], context.Encoding);
+            return new ValueTask<byte[]>(RespWriter.WriteBulkString(values[0], context.Encoding));
         }
 
-        List<byte> respValues = new();
+        var buffer = new ArrayBufferWriter<byte>();
+
         for (int i = 0; i < values.Count; i++)
         {
-            respValues.AddRange(RespWriter.WriteBulkString(values[i], context.Encoding));
+            byte[] bulk = RespWriter.WriteBulkString(values[i], context.Encoding);
+            buffer.Write(bulk);
         }
-        return RespWriter.WriteArray(respValues.ToArray(), values.Count, context.Encoding);
+
+        return new ValueTask<byte[]>(RespWriter.WriteArray(buffer.WrittenSpan.ToArray(), values.Count, context.Encoding));
+    }
+}
+
+class BLPopCommand : ICommand
+{
+    private readonly string key;
+    private readonly int waitTimeSeconds;
+    public BLPopCommand(string[] args)
+    {
+        // Length must be checked before calling
+        // Mandatory args
+        key = args[0];
+        bool parseWaitTimeSecondsSuccess = int.TryParse(args[1], out waitTimeSeconds);
+        if (!parseWaitTimeSecondsSuccess)
+        {
+            throw new CommandParserException($"BLPop failed to parse {args[1]} to int");
+        }
+    }
+
+    public async ValueTask<byte[]> Execute(RedisContext context)
+    {
+        List<string> values = context.Database.LPop(key);
+
+        if (values.Count == 0)
+        {
+            values = await context.Database.BlopAsync(key);
+            
+        }
+
+        var buffer = new ArrayBufferWriter<byte>();
+        
+        byte[] keyBytes = RespWriter.WriteBulkString(key, context.Encoding);
+        buffer.Write(keyBytes);
+
+        byte[] valueBytes = RespWriter.WriteBulkString(values[0], context.Encoding);
+        buffer.Write(valueBytes);
+
+        return RespWriter.WriteArray(buffer.WrittenSpan.ToArray(), 2, context.Encoding);
     }
 }
 
