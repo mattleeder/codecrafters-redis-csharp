@@ -57,6 +57,14 @@ static class CommandRegistry
             -1,
             null,
             args => new RPushCommand(args)
+        )},
+
+        {"LRANGE", new (
+            "LRANGE",
+            3,
+            3,
+            null,
+            args => new LRangeCommand(args)
         )}
     };
 
@@ -239,6 +247,41 @@ class RPushCommand : ICommand
             return RespWriter.WriteSimpleError($"{key} exists and is not list", context.Encoding);
         }
         return RespWriter.WriteInteger(length, context.Encoding);
+    }
+}
+
+class LRangeCommand : ICommand
+{
+    private readonly string key;
+    private readonly int start;
+    private readonly int stop;
+    public LRangeCommand(string[] args)
+    {
+        // Length must be checked before calling
+        // Mandatory args
+        key = args[0];
+        bool startParsed = int.TryParse(args[1], out start);
+        if (!startParsed)
+        {
+            throw new CommandParserException($"Lrange could not parse {args[1]} to int");
+        }
+        bool stopParsed = int.TryParse(args[2], out stop);
+        if (!stopParsed)
+        {
+            throw new CommandParserException($"Lrange could not parse {args[2]} to int");
+        }
+    }
+
+    public byte[] Execute(RedisContext context)
+    {
+        List<string> values = context.Database.LRange(key, start, stop);
+        Console.WriteLine($"values.Count: {values.Count}");
+        List<byte> data = new();
+        for (int i = 0; i < values.Count; i++)
+        {
+            data.AddRange(RespWriter.WriteBulkString(values[i], context.Encoding));
+        }
+        return RespWriter.WriteArray(data.ToArray(), values.Count, context.Encoding);
     }
 }
 

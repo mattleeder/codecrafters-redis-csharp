@@ -50,4 +50,20 @@ class RedisDatabase
         store.Set(key, newValues, DateTimeOffset.MaxValue);
         return newValues.Count;
     }
+
+    public List<string> LRange(string key, int start, int stop)
+    {
+        Console.WriteLine("LRANGE");
+        if (store.Get(key) is not List<string> values || start > stop)
+        {
+            Console.WriteLine("LRANGE: return empty");
+            return new();
+        }
+
+        // Stop is inclusive
+        int end = Math.Min(stop + 1, values.Count);
+
+        Console.WriteLine("LRANGE: return values");
+        return values[start..end];        
+    }
 }

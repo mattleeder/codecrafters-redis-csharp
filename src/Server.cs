@@ -21,7 +21,15 @@ class Server
     private async Task HandleBadClientMessage(TcpClient client, Stream stream, Exception exception)
     {
         Console.WriteLine(exception.Message);
-        byte[] serverMessage = encoding.GetBytes(exception.Message);
+        byte[] serverMessage = RespWriter.WriteSimpleError(exception.Message, encoding);
+        await stream.WriteAsync(serverMessage);
+        client.Close();
+    }
+
+    private async Task HandleServerError(TcpClient client, Stream stream, Exception exception)
+    {
+        Console.WriteLine(exception.Message);
+        byte[] serverMessage = RespWriter.WriteSimpleError("Server error", encoding);
         await stream.WriteAsync(serverMessage);
         client.Close();
     }
@@ -87,6 +95,17 @@ class Server
                 catch (CommandParserException exception)
                 {
                     await HandleBadClientMessage(client, rawStream, exception);
+                    break;
+                }
+                catch (RespWriterException exception)
+                {
+                    await HandleServerError(client, rawStream, exception);
+                    break;
+                }
+                catch (Exception exception)
+                {
+                    Console.WriteLine("UNKNOWN EXCEPTION");
+                    await HandleServerError(client, rawStream, exception);
                     break;
                 }
             }

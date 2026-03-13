@@ -58,26 +58,23 @@ static class RespWriter
         return result;
     }
 
-    public static byte[] WriteArray(byte[]? data, Encoding encoding)
+    public static byte[] WriteArray(byte[]? data, int numElements, Encoding encoding)
     {
         // *<number-of-elements>\r\n<element-1>...<element-n>
+        // data is an array of bytes written by other RespWriter function
         if (data == null)
             return encoding.GetBytes("*-1\r\n");
 
-        byte[] header = encoding.GetBytes($"*{data.Length}\r\n");
-        byte[] trailer = encoding.GetBytes("\r\n");
+        byte[] header = encoding.GetBytes($"*{numElements}\r\n");
 
         // Allocate result
-        byte[] result = new byte[header.Length + data.Length + trailer.Length];
+        byte[] result = new byte[header.Length + data.Length];
         int offset = 0;
 
         Buffer.BlockCopy(header, 0, result, offset, header.Length);
         offset += header.Length;
 
         Buffer.BlockCopy(data, 0, result, offset, data.Length);
-        offset += data.Length;
-
-        Buffer.BlockCopy(trailer, 0, result, offset, trailer.Length);
 
         return result;
     }
