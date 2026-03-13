@@ -111,15 +111,19 @@ class RedisDatabase
         return values.Count;
     }
 
-    public string? LPop(string key)
+    public List<string> LPop(string key, int count = 1)
     {
+        if (count < 1)
+        {
+            throw new CommandParserException("Count must be >= 1");
+        }
         if (store.Get(key) is not List<string> values)
         {
-            return null;
+            return new();
         }
         
-        string value = values[0];
-        values.RemoveAt(0);
-        return value;
+        List<string> poppedValues = values[0..(count + 1)];
+        values.RemoveRange(0, count);
+        return poppedValues;
     }
 }

@@ -86,7 +86,7 @@ static class CommandRegistry
         {"LPOP", new (
             "LPOP",
             1,
-            1,
+            2,
             null,
             args => new LPopCommand(args)
         )}
@@ -352,17 +352,30 @@ class LLenCommand : ICommand
 class LPopCommand : ICommand
 {
     private readonly string key;
+    private readonly int? count;
     public LPopCommand(string[] args)
     {
         // Length must be checked before calling
         // Mandatory args
         key = args[0];
+
+
     }
 
     public byte[] Execute(RedisContext context)
     {
-        string? value = context.Database.LPop(key);
-        return RespWriter.WriteBulkString(value, context.Encoding);
+        List<string> values = context.Database.LPop(key);
+        if (values.Count == 1)
+        {
+            return RespWriter.WriteBulkString(values[0], context.Encoding);
+        }
+
+        List<byte> respValues = new();
+        for (int i = 0; i < values.Count; i++)
+        {
+            respValues.AddRange(RespWriter.WriteBulkString(values[i], context.Encoding));
+        }
+        return RespWriter.WriteArray(respValues.ToArray(), values.Count, context.Encoding);
     }
 }
 
