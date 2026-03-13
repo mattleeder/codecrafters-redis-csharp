@@ -73,6 +73,14 @@ static class CommandRegistry
             3,
             null,
             args => new LRangeCommand(args)
+        )},
+
+        {"LLEN", new (
+            "LLEN",
+            1,
+            1,
+            null,
+            args => new LLenCommand(args)
         )}
     };
 
@@ -313,6 +321,23 @@ class LRangeCommand : ICommand
             data.AddRange(RespWriter.WriteBulkString(values[i], context.Encoding));
         }
         return RespWriter.WriteArray(data.ToArray(), values.Count, context.Encoding);
+    }
+}
+
+class LLenCommand : ICommand
+{
+    private readonly string key;
+    public LLenCommand(string[] args)
+    {
+        // Length must be checked before calling
+        // Mandatory args
+        key = args[0];
+    }
+
+    public byte[] Execute(RedisContext context)
+    {
+        int length = context.Database.Length(key);
+        return RespWriter.WriteInteger(length, context.Encoding);
     }
 }
 

@@ -100,4 +100,14 @@ class RedisDatabase
 
         return values[start..end];        
     }
+
+    public int Length(string key)
+    {
+        if (store.Get(key) is not List<string> values)
+        {
+            return 0;
+        }
+        
+        return values.Count;
+    }
 }
