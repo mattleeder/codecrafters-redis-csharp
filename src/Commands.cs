@@ -489,8 +489,8 @@ class TypeCommand : ICommand
 class XAddCommand : ICommand
 {
     private readonly string key;
-    private readonly long millisecondsTime;
-    private readonly long sequenceNumber;
+    private readonly long? millisecondsTime;
+    private readonly long? sequenceNumber;
     private readonly string[] fieldValuePairs;
 
     public XAddCommand(string[] args)
@@ -506,16 +506,27 @@ class XAddCommand : ICommand
             throw new CommandParserException("Expected id to be of the form <number>-<number>");
         }
 
-        bool parsedMillisecondsTime = long.TryParse(idParts[0], out millisecondsTime);
-        if (!parsedMillisecondsTime)
+        if (idParts[0] == "*")
         {
-            throw new CommandParserException("Could not parse first part of id");
+            millisecondsTime = null;
+        } else
+        {
+            bool parsedMillisecondsTime = long.TryParse(idParts[0], out long nonNullMillisecondsTime);
+            if (!parsedMillisecondsTime)
+            {
+                throw new CommandParserException("Could not parse first part of id");
+            }
+            millisecondsTime = nonNullMillisecondsTime;
         }
 
-        bool parsedSequenceNumber = long.TryParse(idParts[1], out sequenceNumber);
-        if (!parsedSequenceNumber)
+        if (idParts[1] == "*")
         {
-            throw new CommandParserException("Could not parse second part of id");
+            bool parsedSequenceNumber = long.TryParse(idParts[1], out long nonNullSequenceNumber);
+            if (!parsedSequenceNumber)
+            {
+                throw new CommandParserException("Could not parse second part of id");
+            }
+            sequenceNumber = nonNullSequenceNumber;
         }
 
         fieldValuePairs = args[2..];

@@ -226,35 +226,48 @@ class RedisDatabase
         };
     }
 
-    public XAddResult XAdd(string key, long millisecondsTime, long sequenceNumber, string[] fieldValuePairs)
+    public XAddResult XAdd(string key, long? millisecondsTime, long? sequenceNumber, string[] fieldValuePairs)
     {
+        
+        RedisStreamId? lastStreamId;
         List<RedisStreamEntry> streamList;
-        RedisStreamId newStreamId = new(millisecondsTime, sequenceNumber);
 
+        // Key doesnt exist
+        if (!TryGetEntry(key, out DatabaseEntry? entry))
+        {
+            lastStreamId = new(0, 0);
+
+            millisecondsTime ??= 0;
+            sequenceNumber ??= millisecondsTime == 0 ? 1 : 0;
+
+            streamList = new();
+            store[key] = new DatabaseEntry(new RedisStream(streamList), DateTimeOffset.MaxValue);
+        } 
+        
+        else if (entry.Value is RedisStream redisStream)
+        {
+            streamList = redisStream.Values;
+            lastStreamId = streamList[^1].Id;
+
+            millisecondsTime ??= lastStreamId.Value.MillisecondsTime;
+            sequenceNumber ??= millisecondsTime == lastStreamId.Value.MillisecondsTime ? 1 : 0;
+        } 
+        
+        else
+        {
+            return new XAddNullBulk();
+        }
+
+        RedisStreamId newStreamId = new(millisecondsTime.Value, sequenceNumber.Value);
         // Id must be greater than 0-0
         if (newStreamId <= new RedisStreamId(0, 0))
         {
-            Console.WriteLine($"millisecondsTime: {millisecondsTime}, sequenceNumber: {sequenceNumber}");
             return new XAddError("ERR The ID specified in XADD must be greater than 0-0");
         }
 
-        if (!TryGetEntry(key, out DatabaseEntry? entry))
+        if (lastStreamId != null && newStreamId <= lastStreamId)
         {
-            streamList = new();
-            store[key] = new DatabaseEntry(new RedisStream(streamList), DateTimeOffset.MaxValue);
-        } else if (entry.Value is RedisStream redisStream)
-        {
-            // Validate id
-            streamList = redisStream.Values;
-            RedisStreamEntry lastValue = streamList[^1];
-            if (newStreamId <= lastValue.Id)
-            {
-                return new XAddError("ERR The ID specified in XADD is equal or smaller than the target stream top item");
-            }
-
-        } else
-        {
-            return new XAddNullBulk();
+            return new XAddError("ERR The ID specified in XADD is equal or smaller than the target stream top item");
         }
 
         // Make new entry
