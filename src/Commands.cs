@@ -489,7 +489,8 @@ class TypeCommand : ICommand
 class XAddCommand : ICommand
 {
     private readonly string key;
-    private readonly string id;
+    private readonly long millisecondsTime;
+    private readonly long sequenceNumber;
     private readonly string[] fieldValuePairs;
 
     public XAddCommand(string[] args)
@@ -497,19 +498,51 @@ class XAddCommand : ICommand
         // Length must be checked before calling
         // Mandatory args
         key = args[0];
-        id = args[1];
+        string id = args[1];
+        string[] idParts = id.Split('-');
+        
+        if (idParts.Length != 2)
+        {
+            throw new CommandParserException("Expected id to be of the form <number>-<number>");
+        }
+
+        bool parsedMillisecondsTime = long.TryParse(idParts[0], out millisecondsTime);
+        if (!parsedMillisecondsTime)
+        {
+            throw new CommandParserException("Could not parse first part of id");
+        }
+
+        bool parsedSequenceNumber = long.TryParse(idParts[1], out sequenceNumber);
+        if (!parsedSequenceNumber)
+        {
+            throw new CommandParserException("Could not parse second part of id");
+        }
+
         fieldValuePairs = args[2..];
 
         if (fieldValuePairs.Length % 2 != 0)
         {
-            throw new CommandParserException("field value must be provided in pairs");
+            throw new CommandParserException("Field value must be provided in pairs");
         }
     }
 
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
     {
-        RespWriter.WriteBulkString(context.Database.XAdd(key, id, fieldValuePairs), 
-            context.Encoding, writer);
+        XAddResult result = context.Database.XAdd(key, millisecondsTime, sequenceNumber, fieldValuePairs);
+        switch (result)
+        {
+            case XAddSuccess success:
+                RespWriter.WriteBulkString(success.Id, context.Encoding, writer);
+                break;
+            case XAddNullBulk:
+                RespWriter.WriteBulkString(null, context.Encoding, writer);
+                break;
+            case XAddError error:
+                RespWriter.WriteSimpleError(error.Message, context.Encoding, writer);
+                break;
+            default:
+                throw new CommandExecutorException("Unhandled XAddResult");
+        }
     }
 
 }

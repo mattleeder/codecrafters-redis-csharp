@@ -23,7 +23,27 @@ record RedisHash(Dictionary<string, string> ValuePairs) : RedisValue;
 record RedisSortedSet(SortedSet<string> Values) : RedisValue;
 record RedisVectorEntry(float[] Vector);
 record RedisVectorSet(SortedSet<string> Values, int Dimensionality) : RedisValue;
-record RedisStreamEntry(string Id, Dictionary<string, string> ValuePairs);
+
+abstract record XAddResult;
+record XAddSuccess(string Id) : XAddResult;
+record XAddNullBulk : XAddResult;
+record XAddError(string Message) : XAddResult;
+readonly record struct RedisStreamId(long MillisecondsTime, long SequenceNumber) : IComparable<RedisStreamId>
+{
+    public string AsString() => $"{MillisecondsTime}-{SequenceNumber}";
+
+    public int CompareTo(RedisStreamId other)
+    {
+        int msCompare = MillisecondsTime.CompareTo(other.MillisecondsTime);
+        return msCompare != 0 ? msCompare : SequenceNumber.CompareTo(other.SequenceNumber);
+    }
+
+    public static bool operator < (RedisStreamId a, RedisStreamId b) => a.CompareTo(b) < 0;
+    public static bool operator > (RedisStreamId a, RedisStreamId b) => a.CompareTo(b) > 0;
+    public static bool operator <= (RedisStreamId a, RedisStreamId b) => a.CompareTo(b) <= 0;
+    public static bool operator >= (RedisStreamId a, RedisStreamId b) => a.CompareTo(b) >= 0;
+}
+record RedisStreamEntry(RedisStreamId Id, Dictionary<string, string> ValuePairs);
 record RedisStream(List<RedisStreamEntry> Values) : RedisValue;
 // Geospatial index
 // Bitmap
@@ -206,23 +226,39 @@ class RedisDatabase
         };
     }
 
-    public string? XAdd(string key, string id, string[] fieldValuePairs)
+    public XAddResult XAdd(string key, long millisecondsTime, long sequenceNumber, string[] fieldValuePairs)
     {
         List<RedisStreamEntry> streamList;
+        RedisStreamId newStreamId = new(millisecondsTime, sequenceNumber);
+
+        // Id must be greater than 0-0
+        if (newStreamId <= new RedisStreamId(0, 0))
+        {
+            Console.WriteLine($"millisecondsTime: {millisecondsTime}, sequenceNumber: {sequenceNumber}");
+            return new XAddError("ERR The ID specified in XADD must be greater than 0-0");
+        }
+
         if (!TryGetEntry(key, out DatabaseEntry? entry))
         {
             streamList = new();
             store[key] = new DatabaseEntry(new RedisStream(streamList), DateTimeOffset.MaxValue);
         } else if (entry.Value is RedisStream redisStream)
         {
+            // Validate id
             streamList = redisStream.Values;
+            RedisStreamEntry lastValue = streamList[^1];
+            if (newStreamId <= lastValue.Id)
+            {
+                return new XAddError("ERR The ID specified in XADD is equal or smaller than the target stream top item");
+            }
+
         } else
         {
-            return null;
+            return new XAddNullBulk();
         }
 
         // Make new entry
-        RedisStreamEntry streamEntry = new(id, new());
+        RedisStreamEntry streamEntry = new(newStreamId, new());
         for (int i = 0; i < fieldValuePairs.Length; i += 2)
         {
             string streamKey = fieldValuePairs[i];
@@ -231,7 +267,7 @@ class RedisDatabase
         }
 
         streamList.Add(streamEntry);
-        return id;
+        return new XAddSuccess(newStreamId.AsString());
     }
     
 }
