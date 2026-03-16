@@ -23,7 +23,8 @@ record RedisHash(Dictionary<string, string> ValuePairs) : RedisValue;
 record RedisSortedSet(SortedSet<string> Values) : RedisValue;
 record RedisVectorEntry(float[] Vector);
 record RedisVectorSet(SortedSet<string> Values, int Dimensionality) : RedisValue;
-record RedisStream(List<string> Values) : RedisValue;
+record RedisStreamEntry(string Id, Dictionary<string, string> ValuePairs);
+record RedisStream(List<RedisStreamEntry> Values) : RedisValue;
 // Geospatial index
 // Bitmap
 // Bitfield
@@ -203,6 +204,34 @@ class RedisDatabase
             RedisStream => "stream",
             _ => throw new CommandExecutorException("Unknown type")
         };
+    }
+
+    public string? XAdd(string key, string id, string[] fieldValuePairs)
+    {
+        List<RedisStreamEntry> streamList;
+        if (!TryGetEntry(key, out DatabaseEntry? entry))
+        {
+            streamList = new();
+            store[key] = new DatabaseEntry(new RedisStream(streamList), DateTimeOffset.MaxValue);
+        } else if (entry.Value is RedisStream redisStream)
+        {
+            streamList = redisStream.Values;
+        } else
+        {
+            return null;
+        }
+
+        // Make new entry
+        RedisStreamEntry streamEntry = new(id, new());
+        for (int i = 0; i < fieldValuePairs.Length; i += 2)
+        {
+            string streamKey = fieldValuePairs[i];
+            string streamValue = fieldValuePairs[i + 1];
+            streamEntry.ValuePairs[streamKey] = streamValue; 
+        }
+
+        streamList.Add(streamEntry);
+        return id;
     }
     
 }

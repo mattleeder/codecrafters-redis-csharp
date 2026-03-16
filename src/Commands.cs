@@ -112,6 +112,14 @@ static class CommandRegistry
             1,
             null,
             args => new TypeCommand(args)
+        )},
+
+        {"XADD", new (
+            "XADD",
+            4,
+            -1,
+            null,
+            args => new XAddCommand(args)
         )}
     };
 
@@ -476,6 +484,34 @@ class TypeCommand : ICommand
     {
         RespWriter.WriteSimpleString(context.Database.Type(key), context.Encoding, writer);
     }
+}
+
+class XAddCommand : ICommand
+{
+    private readonly string key;
+    private readonly string id;
+    private readonly string[] fieldValuePairs;
+
+    public XAddCommand(string[] args)
+    {
+        // Length must be checked before calling
+        // Mandatory args
+        key = args[0];
+        id = args[1];
+        fieldValuePairs = args[2..];
+
+        if (fieldValuePairs.Length % 2 != 0)
+        {
+            throw new CommandParserException("field value must be provided in pairs");
+        }
+    }
+
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
+    {
+        RespWriter.WriteBulkString(context.Database.XAdd(key, id, fieldValuePairs), 
+            context.Encoding, writer);
+    }
+
 }
 
 class CommandParserException : Exception
