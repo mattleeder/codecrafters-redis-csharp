@@ -506,10 +506,7 @@ class XAddCommand : ICommand
             throw new CommandParserException("Expected id to be of the form <number>-<number>");
         }
 
-        if (idParts[0] == "*")
-        {
-            millisecondsTime = null;
-        } else
+        if (idParts[0] != "*")
         {
             bool parsedMillisecondsTime = long.TryParse(idParts[0], out long nonNullMillisecondsTime);
             if (!parsedMillisecondsTime)
@@ -519,7 +516,7 @@ class XAddCommand : ICommand
             millisecondsTime = nonNullMillisecondsTime;
         }
 
-        if (idParts[1] == "*")
+        if (idParts[1] != "*")
         {
             bool parsedSequenceNumber = long.TryParse(idParts[1], out long nonNullSequenceNumber);
             if (!parsedSequenceNumber)
