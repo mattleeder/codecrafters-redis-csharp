@@ -1,5 +1,8 @@
+using System.Buffers;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
 
 namespace RedisClone;
 
@@ -8,43 +11,64 @@ class Server
     private readonly TcpListener server;
     private readonly UTF8Encoding encoding;
     private readonly RespReader respReader;
-    private readonly RedisContext context;
+    private readonly ChannelWriter<PendingCommand> commandChannel;
+    private readonly ILogger<Server> logger;
+    private readonly IStreamFactory streamFactory;
 
-    public Server(TcpListener listener, UTF8Encoding encoding, RespReader respReader, RedisContext context)
+    public Server(
+        TcpListener listener, 
+        UTF8Encoding encoding, 
+        RespReader respReader, 
+        ChannelWriter<PendingCommand> commandChannel,
+        ILogger<Server> logger,
+        IStreamFactory streamFactory
+        )
     {
         this.server = listener;
         this.encoding = encoding;
         this.respReader = respReader;
-        this.context = context;
+        this.commandChannel = commandChannel;
+        this.logger = logger;
+        this.streamFactory = streamFactory;
     }
 
     private async Task HandleBadClientMessage(TcpClient client, Stream stream, Exception exception)
     {
-        Console.WriteLine(exception.Message);
-        byte[] serverMessage = RespWriter.WriteSimpleError(exception.Message, encoding);
-        await stream.WriteAsync(serverMessage);
+        logger.LogWarning("{Exception Message}", exception.Message);
+        ArrayBufferWriter<byte> writer = new();
+        RespWriter.WriteSimpleError(exception.Message, encoding, writer);
+        await stream.WriteAsync(writer.WrittenMemory);
         client.Close();
     }
 
     private async Task HandleServerError(TcpClient client, Stream stream, Exception exception)
     {
-        Console.WriteLine(exception.Message);
-        byte[] serverMessage = RespWriter.WriteSimpleError("Server error", encoding);
-        await stream.WriteAsync(serverMessage);
+        logger.LogError("{Exception Message}", exception.Message);
+        ArrayBufferWriter<byte> writer = new();
+        RespWriter.WriteSimpleError("Server error", encoding, writer);
+        await stream.WriteAsync(writer.WrittenMemory);
         client.Close();
     }
 
-    public async Task Run()
+    public async Task Run(CancellationToken cancellationToken = default)
     {
         server.Start();
-        Console.WriteLine("Server started on port " + server.LocalEndpoint + "...");
+        logger.LogInformation("Server started on port {Endpoint}...", server.LocalEndpoint);
 
         while (true)
         {
-            TcpClient client = await server.AcceptTcpClientAsync();
-            Console.WriteLine("Client connected: " + client.Client.RemoteEndPoint);
+            try
+            {
+                TcpClient client = await server.AcceptTcpClientAsync(cancellationToken);
+                logger.LogInformation("Client connected {Endpoint}...", client.Client.RemoteEndPoint);
 
-            _ = Task.Run(() => HandleClient(client));
+                // CancellationToken.None ensures in-flight clients complete even after shutdown
+                _ = Task.Run(() => HandleClient(client), CancellationToken.None);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 
@@ -52,10 +76,7 @@ class Server
     {
         using (client)
         {
-            Stream rawStream = Configuration.Debug 
-            ? new DebugNetworkStream(client.GetStream())
-            : client.GetStream();
-
+            Stream rawStream = streamFactory.CreateStream(client.GetStream());
             SimpleBufferedStream stream = new(rawStream, Configuration.RespReaderBufferedStreamSize);
 
             while (true)
@@ -64,27 +85,35 @@ class Server
                 {
                     if (Configuration.Debug )
                     {
+#pragma warning disable CS0162 // Unreachable code detected
                         ((DebugNetworkStream)rawStream).PrintNewCapturedBytes();
+#pragma warning restore CS0162 // Unreachable code detected
                     }
 
                     RespValue? value = await respReader.ReadValue(stream);
                     
                     if (value == null)
                     {   
-                        Console.WriteLine("Client disconnected.");
+                        logger.LogInformation("Client disconnected");
                         break;
                     }
 
                     ICommand command = CommandParser.Parse(value);
-                    byte[] serverMessage = await command.Execute(context);
+
+                    TaskCompletionSource<byte[]> tcs = new();
+                    PendingCommand pendingCommand = new(command, tcs);
+                    
+                    await commandChannel.WriteAsync(pendingCommand);
+
+                    byte[] serverMessage = await tcs.Task;
                     await rawStream.WriteAsync(serverMessage);
 
-                    Console.WriteLine("Server response: " + encoding.GetString(serverMessage));
+                    logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
 
                 }
                 catch (IOException)
                 {
-                    Console.WriteLine("Client disconnected.");
+                    logger.LogInformation("Client disconnected");
                     break;
                 }
                 catch (RespReaderException exception)
@@ -104,7 +133,7 @@ class Server
                 }
                 catch (Exception exception)
                 {
-                    Console.WriteLine("UNKNOWN EXCEPTION");
+                    logger.LogCritical("Handling unspecified exception");
                     await HandleServerError(client, rawStream, exception);
                     break;
                 }

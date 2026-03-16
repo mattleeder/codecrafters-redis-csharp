@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Numerics;
 using System.Text;
 
@@ -123,48 +124,32 @@ class RespReader
 
     public RespReader(Encoding textEncoding)
     {
-        this.encoding = textEncoding;
+        encoding = textEncoding;
     }
 
-    static private async Task<byte[]> ReadUntilCRLF(SimpleBufferedStream stream)
+    static private async Task ReadUntilCRLF(SimpleBufferedStream stream, IBufferWriter<byte> writer)
     {
-        List<byte> byteList = new();
-        while (true)
+        bool readSuccess = await stream.ReadUntilCRLF(writer);
+        if (!readSuccess)
         {
-            int currentByte = await stream.ReadByteAsync();
-            if (currentByte == -1) throw new RespReaderException("Unexpected EOF.");
-            if (currentByte == '\r')
-            {
-                int nextByte = await stream.ReadByteAsync();
-                if (nextByte != '\n') throw new RespReaderException("Expected LF after CR.");
-                break;
-            }
-
-            if (currentByte == '\n') throw new RespReaderException("Expected CR before LF.");
-
-            byteList.Add((byte)currentByte);
+            throw new RespReaderException("Could not find CRLF terminator");
         }
-
-        return byteList.ToArray();
     }
 
-    static private async Task<byte[]> ReadNBytes(SimpleBufferedStream stream, int numBytes)
+    static private async Task ReadNBytes(SimpleBufferedStream stream, int numBytes, IBufferWriter<byte> writer)
     {
-        byte[] buffer = new byte[numBytes];
-        for (int i = 0; i < numBytes; i++)
+        bool readSuccess = await stream.ReadNBytes(numBytes, writer);
+        if (!readSuccess)
         {
-            int byteValue = await stream.ReadByteAsync();
-            if (byteValue == -1)
-                throw new RespReaderException("Unexpected EOF.");
-            buffer[i] = (byte)byteValue;
+            throw new RespReaderException($"Failed to read {numBytes} from stream");
         }
-        return buffer;
     }
 
     private async Task<string> ReadStringUntilCRLF(SimpleBufferedStream stream)
     {
-        byte[] bytes = await ReadUntilCRLF(stream);
-        return encoding.GetString(bytes);
+        ArrayBufferWriter<byte> writer = new();
+        await ReadUntilCRLF(stream, writer);
+        return encoding.GetString(writer.WrittenSpan);
     }
     private async Task<RespSimpleString> ReadSimpleString(SimpleBufferedStream stream)
     {
@@ -181,17 +166,24 @@ class RespReader
     private async Task<RespInteger> ReadInteger(SimpleBufferedStream stream)
     {
         string numAsString = await ReadStringUntilCRLF(stream);
-        if (!long.TryParse(numAsString, out var value)) throw new RespReaderException($"Invalid integer: {numAsString}");
+        if (!long.TryParse(numAsString, out var value)) 
+        {
+            throw new RespReaderException($"Invalid integer: {numAsString}");
+        }
         return new(value);
     }
 
     private async Task<RespBulkString> ReadBulkString(SimpleBufferedStream stream)
     {
-        // @TODO: should consider string builder and reading max of X bytes
         RespInteger length = await ReadInteger(stream);
-        byte[] buffer = await ReadNBytes(stream, (int)length.Value);
-        await ReadStringUntilCRLF(stream); // Consume \r\n
-        string value = encoding.GetString(buffer);
+        ArrayBufferWriter<byte> writer = new();
+
+        await ReadNBytes(stream, (int)length.Value + 2, writer); // + 2 for \r\n
+        if (writer.WrittenSpan[^2] != '\r' || writer.WrittenSpan[^1] != '\n')
+        {
+            throw new RespReaderException("Expected CRLF after Bulk String");
+        }
+        string value = encoding.GetString(writer.WrittenSpan[0..^2]);
         return new(value);
     }
 
@@ -207,12 +199,16 @@ class RespReader
 
         return new(value);
     }
-
+    
     private async Task<RespNull> ReadNull(SimpleBufferedStream stream)
     {
         // _\r\n
-        byte[] buffer = await ReadNBytes(stream, 3);
-        if (buffer[1] != '\r' || buffer[2] != '\n') throw new RespReaderException("Null should only contain _\\r\\n.");
+        ArrayBufferWriter<byte> writer = new();
+        await ReadNBytes(stream, 2, writer); // Prefix byte already consumed
+        if (writer.WrittenSpan[0] != '\r' || writer.WrittenSpan[1] != '\n') 
+        {
+            throw new RespReaderException("Null should only contain _\\r\\n.");
+        }
         return new();
     }
 
@@ -220,9 +216,18 @@ class RespReader
     {
         string booleanString = await ReadStringUntilCRLF(stream);
         bool value;
-        if (booleanString == "t") value = true;
-        else if (booleanString == "f") value = false;
-        else throw new RespReaderException($"Invalid boolean: {booleanString}");
+        if (booleanString == "t")
+        {
+            value = true;
+        }
+        else if (booleanString == "f") 
+        {
+            value = false;
+        }
+        else 
+        {
+            throw new RespReaderException($"Invalid boolean: {booleanString}");
+        }
         return new(value);
     }
 

@@ -1,6 +1,6 @@
 // In-memory key-value database
 using System.Text;
-using System.Runtime.Caching;
+using System.Diagnostics.CodeAnalysis;
 
 namespace RedisClone;
 
@@ -15,74 +15,127 @@ class RedisContext
         Encoding = encoding;
     }
 }
+abstract record RedisValue;
+record RedisString(string Value) : RedisValue;
+record RedisList(List<string> Values) : RedisValue;
+record RedisSet(HashSet<string> Values) : RedisValue;
+record RedisHash(Dictionary<string, string> ValuePairs) : RedisValue;
+record RedisSortedSet(SortedSet<string> Values) : RedisValue;
+record RedisVectorEntry(float[] Vector);
+record RedisVectorSet(SortedSet<string> Values, int Dimensionality) : RedisValue;
+record RedisStream(List<string> Values) : RedisValue;
+// Geospatial index
+// Bitmap
+// Bitfield
+// JSON
 
+record DatabaseEntry(RedisValue Value, DateTimeOffset ExpiryTime);
 class RedisDatabase
 {
-    private readonly MemoryCache store;
-    private readonly Waiters waiters;
+    private readonly Dictionary<string, DatabaseEntry> store;
 
     public RedisDatabase()
     {
-        store = MemoryCache.Default;
-        waiters = new();
+        store = new();
     }
 
-    public async void Set(string key, string value, DateTimeOffset expiryTime)
+    public void Set(string key, string value, DateTimeOffset expiryTime)
     {
-        store.Set(key, value, expiryTime);
-        waiters.Trigger(key);
+        store[key] = new DatabaseEntry(new RedisString(value), expiryTime);
     }
 
-    public bool TryGet(string key, out string? value)
+    private bool TryGetEntry(string key, [NotNullWhen(true)] out DatabaseEntry? entry)
     {
-        value = store.Get(key) as string;
-        return value != null;
+        // If key doesnt exist, returns false
+        // If key expired, removes key then returns false
+        // If key exists returns true
+        if (!store.TryGetValue(key, out entry))
+        {   
+            return false;
+        }
+
+        if (entry.ExpiryTime <= DateTimeOffset.Now)
+        {
+            store.Remove(key);
+            entry = null;
+            return false;
+        }
+
+        return true;
+    }
+
+    public bool TryGet(string key, out RedisValue? value)
+    {
+        if (!TryGetEntry(key, out DatabaseEntry? entry))
+        {
+            value = null;
+            return false;
+        }
+
+        value = entry.Value;
+        return true;
+    }
+
+    public bool TryGetString(string key, out RedisString? value)
+    {
+        if (!TryGet(key, out RedisValue? redisValue) || redisValue is not RedisString redisString)
+        {
+            value = null;
+            return false;
+        }
+
+        value = redisString;
+        return true;
     }
 
     public int RPush(string key, List<string> newValues)
     {
         // return length of updated/stored list, -1 if value exists but is not list
-        CacheItem? cacheItem = store.GetCacheItem(key);
-        if (cacheItem != null)
-        {
-            // Is value a list
-            if (cacheItem.Value.GetType() != typeof(List<string>))
-            {
-                return -1;
-            }
-            ((List<string>)cacheItem.Value).AddRange(newValues);
-            return ((List<string>)cacheItem.Value).Count;
+        if (!TryGetEntry(key, out DatabaseEntry? entry)) {
+            store[key] = new DatabaseEntry(new RedisList(newValues), DateTimeOffset.MaxValue);
+            return newValues.Count;
         }
-        store.Set(key, newValues, DateTimeOffset.MaxValue);
-        waiters.Trigger(key);
-        return newValues.Count;
+
+        if (entry.Value is not RedisList list)
+        {
+            return -1;
+        }
+
+        list.Values.AddRange(newValues);
+        return list.Values.Count;
     }
 
     public int LPush(string key, List<string> newValues)
     {
         // return length of updated/stored list, -1 if value exists but is not list
-        CacheItem? cacheItem = store.GetCacheItem(key);
-        newValues.Reverse();
-        if (cacheItem != null)
+
+        // @TODO: is there a better way than .Reverse()?
+        var reversedValues = Enumerable.Reverse(newValues).ToList(); // Avoid mutating caller list
+        if (!TryGetEntry(key, out DatabaseEntry? entry))
         {
-            // Is value a list
-            if (cacheItem.Value.GetType() != typeof(List<string>))
-            {
-                return -1;
-            }
-            ((List<string>)cacheItem.Value).InsertRange(0, newValues);
-            return ((List<string>)cacheItem.Value).Count;
+            store[key] = new DatabaseEntry(new RedisList(reversedValues), DateTimeOffset.MaxValue);
+            return reversedValues.Count;
         }
-        store.Set(key, newValues, DateTimeOffset.MaxValue);
-        waiters.Trigger(key);
-        return newValues.Count;
+
+        if (entry.Value is not RedisList list)
+        {
+            return -1;
+        }
+
+        list.Values.InsertRange(0, reversedValues);
+        return list.Values.Count;
     }
 
-    public List<string> LRange(string key, int start, int stop)
+    public IReadOnlyList<string> LRange(string key, int start, int stop)
     {
-        if (store.Get(key) is not List<string> values)
+        if (!TryGetEntry(key, out DatabaseEntry? dbEntry))
         {
-            return new();
+            return Array.Empty<string>();
+        }
+
+        if (dbEntry.Value is not RedisList list)
+        {
+            return Array.Empty<string>();
         }
 
         // Convert negative indexes to positive
@@ -90,56 +143,66 @@ class RedisDatabase
         // e.g. If start is -5 but Count is 3, 3-5 < 0, so convert to 0
         if (start < 0)
         {
-            start = Math.Max(values.Count + start, 0);
+            start = Math.Max(list.Values.Count + start, 0);
         }
 
         if (stop < 0)
         {
-            stop = Math.Max(values.Count + stop, 0);
+            stop = Math.Max(list.Values.Count + stop, 0);
         }
 
-        if(start > stop)
+        if (start > stop)
         {
-            return new();
+            return Array.Empty<string>();
         }
 
         // Stop is inclusive
-        int end = Math.Min(stop + 1, values.Count);
+        int end = Math.Min(stop + 1, list.Values.Count);
 
-        return values[start..end];        
+        return list.Values[start..end];        
     }
 
     public int Length(string key)
     {
-        if (store.Get(key) is not List<string> values)
+        if (!TryGetEntry(key, out DatabaseEntry? entry) || entry.Value is not RedisList list)
         {
             return 0;
         }
         
-        return values.Count;
+        return list.Values.Count;
     }
 
-    public List<string> LPop(string key, int count = 1)
+    public IReadOnlyList<string> LPop(string key, int count = 1)
     {
-        if (store.Get(key) is not List<string> values)
+        if (!TryGetEntry(key, out DatabaseEntry? entry) || entry.Value is not RedisList list)
         {
-            return new();
+            return Array.Empty<string>();
         }
-        
-        List<string> poppedValues = values[0..count];
-        values.RemoveRange(0, count);
+
+        count = Math.Min(count, list.Values.Count);
+        List<string> poppedValues = list.Values[0..count];
+        list.Values.RemoveRange(0, count);
         return poppedValues;
     }
 
-    public async Task<List<string>> BlopAsync(string key, int waitTimeMs)
+    public string Type(string key)
     {
-        WaiterInfo waiterInfo = new(DateTimeOffset.Now.AddMilliseconds(waitTimeMs));
-        bool shouldLpop = await waiterInfo.WaitForCompletion();
-        if (!shouldLpop)
+        if (!TryGetEntry(key, out DatabaseEntry? entry))
         {
-            return LPop(key, 1);
+            return "none";
         }
 
-        return new List<string>();
+        return entry.Value switch
+        {
+            RedisString => "string",
+            RedisList => "list",
+            RedisSet => "set",
+            RedisHash => "hash",
+            RedisSortedSet => "zset",
+            RedisVectorSet => "vectorset",
+            RedisStream => "stream",
+            _ => throw new CommandExecutorException("Unknown type")
+        };
     }
+    
 }

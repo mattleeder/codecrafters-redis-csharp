@@ -1,18 +1,55 @@
 using System.Net.Sockets;
+using Microsoft.Extensions.Logging;
 
 namespace RedisClone;
 
+interface IStreamFactory
+{
+    Stream CreateStream(NetworkStream stream);
+}
+
+class DebugStreamFactory : IStreamFactory
+{
+    private readonly ILogger<DebugNetworkStream> logger;
+
+    public DebugStreamFactory(ILogger<DebugNetworkStream> logger)
+    {
+        this.logger = logger;
+    }
+
+    public Stream CreateStream(NetworkStream stream)
+    {
+        return new DebugNetworkStream(stream, logger);
+    }
+}
+
+class PassthroughStreamFactory : IStreamFactory
+{
+    public Stream CreateStream(NetworkStream stream) => stream;
+}
+
 public class DebugNetworkStream : Stream
 {
+    private readonly ILogger<DebugNetworkStream> logger;
     private readonly NetworkStream networkStream;
     private readonly MemoryStream memoryStream;
     private long printCursor = 0;
     private int readHead = 0;
     
-    public DebugNetworkStream(NetworkStream networkStream)
+    public DebugNetworkStream(NetworkStream networkStream, ILogger<DebugNetworkStream> logger)
     {
+        this.logger = logger;
         this.networkStream = networkStream;
         this.memoryStream = new();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            memoryStream.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     private int ReadFromNetwork(int minBytes = 0)
@@ -28,7 +65,10 @@ public class DebugNetworkStream : Stream
         while (networkStream.DataAvailable ||  totalRead < minBytes)
         {
             int bytesRead = networkStream.Read(buffer, 0, buffer.Length); // Blocking
-            if (bytesRead == 0) break; // End of stream
+            if (bytesRead == 0)
+            {
+                break; // End of stream
+            }
             memoryStream.Write(buffer, 0, bytesRead);
             totalRead += bytesRead;
         }
@@ -63,9 +103,9 @@ public class DebugNetworkStream : Stream
     public void PrintAllCapturedBytes()
     {
         byte[] data = memoryStream.ToArray();
-        Console.WriteLine("Stream: ");
-        Console.WriteLine(System.Text.Encoding.UTF8.GetString(data));
-        Console.WriteLine("END");
+        logger.LogInformation("Stream: ");
+        logger.LogInformation("{Data}", System.Text.Encoding.UTF8.GetString(data));
+        logger.LogInformation("END");
     }
 
     public void PrintNewCapturedBytes()
@@ -73,7 +113,7 @@ public class DebugNetworkStream : Stream
         long newBytes = memoryStream.Length - printCursor;
         if (newBytes <= 0)
         {
-            // Console.WriteLine("No new bytes.");
+            // No new bytes
             return;
         }
         byte[] data = new byte[newBytes];
@@ -81,9 +121,9 @@ public class DebugNetworkStream : Stream
         memoryStream.Position = printCursor;
         memoryStream.ReadExactly(data);
 
-        Console.WriteLine("Stream: ");
-        Console.WriteLine(System.Text.Encoding.UTF8.GetString(data));
-        Console.WriteLine("END");
+        logger.LogInformation("Stream: ");
+        logger.LogInformation("{Data}", System.Text.Encoding.UTF8.GetString(data));
+        logger.LogInformation("END");
 
         printCursor += newBytes;
     }
@@ -108,7 +148,7 @@ public class DebugNetworkStream : Stream
     public override long Position
     {
         get { return networkStream.Position; }
-        set { }
+        set { throw new NotSupportedException("Cannot set position"); }
     }
     public override bool CanWrite => networkStream.CanWrite;
     public override bool CanRead => networkStream.CanRead;
