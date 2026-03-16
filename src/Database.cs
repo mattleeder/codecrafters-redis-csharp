@@ -228,59 +228,56 @@ class RedisDatabase
 
     public XAddResult XAdd(string key, long? millisecondsTime, long? sequenceNumber, string[] fieldValuePairs)
     {
-        
-        RedisStreamId? lastStreamId;
         List<RedisStreamEntry> streamList;
 
-        // Key doesnt exist
+        RedisStreamId lastId;
+
         if (!TryGetEntry(key, out DatabaseEntry? entry))
         {
-            lastStreamId = new(0, 0);
-
-            millisecondsTime ??= 0;
-            sequenceNumber ??= millisecondsTime == 0 ? 1 : 0;
-
-            streamList = new();
-            store[key] = new DatabaseEntry(new RedisStream(streamList), DateTimeOffset.MaxValue);
-        } 
-        
+            lastId = new(0, 0);
+            streamList = new(); // Compiler complains if this is not assigned here, alternative is List<RedisStreamEntry>? streamList = null!;
+            // Postpone assigning stream in store until after ID passes validation
+        }
         else if (entry.Value is RedisStream redisStream)
         {
             streamList = redisStream.Values;
-            lastStreamId = streamList[^1].Id;
-
-            millisecondsTime ??= lastStreamId.Value.MillisecondsTime;
-            sequenceNumber ??= millisecondsTime == lastStreamId.Value.MillisecondsTime ? 1 : 0;
-        } 
-        
+            lastId = streamList.Count > 0 ? streamList[^1].Id : new(0, 0);
+        }
         else
         {
             return new XAddNullBulk();
         }
 
-        RedisStreamId newStreamId = new(millisecondsTime.Value, sequenceNumber.Value);
-        // Id must be greater than 0-0
-        if (newStreamId <= new RedisStreamId(0, 0))
+        RedisStreamId newId = ResolveId(millisecondsTime, sequenceNumber, lastId);
+
+        if (newId <= new RedisStreamId(0, 0))
         {
             return new XAddError("ERR The ID specified in XADD must be greater than 0-0");
         }
 
-        if (lastStreamId != null && newStreamId <= lastStreamId)
+        if (newId <= lastId)
         {
             return new XAddError("ERR The ID specified in XADD is equal or smaller than the target stream top item");
         }
 
-        // Make new entry
-        RedisStreamEntry streamEntry = new(newStreamId, new());
-        for (int i = 0; i < fieldValuePairs.Length; i += 2)
-        {
-            string streamKey = fieldValuePairs[i];
-            string streamValue = fieldValuePairs[i + 1];
-            streamEntry.ValuePairs[streamKey] = streamValue; 
+        if (entry == null)
+        {   
+            store[key] = new DatabaseEntry(new RedisStream(streamList), DateTimeOffset.MaxValue);
         }
 
+        RedisStreamEntry streamEntry = new(newId, new());
+        for (int i = 0; i < fieldValuePairs.Length; i += 2)
+            streamEntry.ValuePairs[fieldValuePairs[i]] = fieldValuePairs[i + 1];
+
         streamList.Add(streamEntry);
-        return new XAddSuccess(newStreamId.AsString());
+        return new XAddSuccess(newId.AsString());
+    }
+
+    private static RedisStreamId ResolveId(long? ms, long? seq, RedisStreamId lastId)
+    {
+        long resolvedMs = ms ?? DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        long resolvedSeq = seq ?? (resolvedMs == lastId.MillisecondsTime ? lastId.SequenceNumber + 1 : 0);
+        return new(resolvedMs, resolvedSeq);
     }
     
 }

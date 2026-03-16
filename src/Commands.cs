@@ -501,29 +501,32 @@ class XAddCommand : ICommand
         string id = args[1];
         string[] idParts = id.Split('-');
         
-        if (idParts.Length != 2)
+        if (idParts.Length > 2)
         {
-            throw new CommandParserException("Expected id to be of the form <number>-<number>");
+            throw new CommandParserException("Expected id to be of the form <number>-<number> or *");
         }
 
-        if (idParts[0] != "*")
+        if (idParts.Length == 2)
         {
-            bool parsedMillisecondsTime = long.TryParse(idParts[0], out long nonNullMillisecondsTime);
-            if (!parsedMillisecondsTime)
+            if (idParts[0] != "*")
             {
-                throw new CommandParserException("Could not parse first part of id");
+                bool parsedMillisecondsTime = long.TryParse(idParts[0], out long nonNullMillisecondsTime);
+                if (!parsedMillisecondsTime)
+                {
+                    throw new CommandParserException("Could not parse first part of id");
+                }
+                millisecondsTime = nonNullMillisecondsTime;
             }
-            millisecondsTime = nonNullMillisecondsTime;
-        }
 
-        if (idParts[1] != "*")
-        {
-            bool parsedSequenceNumber = long.TryParse(idParts[1], out long nonNullSequenceNumber);
-            if (!parsedSequenceNumber)
+            if (idParts[1] != "*")
             {
-                throw new CommandParserException("Could not parse second part of id");
+                bool parsedSequenceNumber = long.TryParse(idParts[1], out long nonNullSequenceNumber);
+                if (!parsedSequenceNumber)
+                {
+                    throw new CommandParserException("Could not parse second part of id");
+                }
+                sequenceNumber = nonNullSequenceNumber;
             }
-            sequenceNumber = nonNullSequenceNumber;
         }
 
         fieldValuePairs = args[2..];
