@@ -19,15 +19,11 @@ abstract record RedisValue;
 record RedisString(string Value) : RedisValue;
 record RedisList(List<string> Values) : RedisValue;
 record RedisSet(HashSet<string> Values) : RedisValue;
-record RedisHash(Dictionary<string, string> ValuePairs) : RedisValue;
+record RedisHash(OrderedDictionary<string, string> ValuePairs) : RedisValue;
 record RedisSortedSet(SortedSet<string> Values) : RedisValue;
 record RedisVectorEntry(float[] Vector);
 record RedisVectorSet(SortedSet<string> Values, int Dimensionality) : RedisValue;
 
-abstract record XAddResult;
-record XAddSuccess(string Id) : XAddResult;
-record XAddNullBulk : XAddResult;
-record XAddError(string Message) : XAddResult;
 readonly record struct RedisStreamId(long MillisecondsTime, long SequenceNumber) : IComparable<RedisStreamId>
 {
     public string AsString() => $"{MillisecondsTime}-{SequenceNumber}";
@@ -50,6 +46,10 @@ record RedisStream(List<RedisStreamEntry> Values) : RedisValue;
 // Bitfield
 // JSON
 
+abstract record XAddResult;
+record XAddSuccess(string Id) : XAddResult;
+record XAddNullBulk : XAddResult;
+record XAddError(string Message) : XAddResult;
 record DatabaseEntry(RedisValue Value, DateTimeOffset ExpiryTime);
 class RedisDatabase
 {
@@ -85,7 +85,7 @@ class RedisDatabase
         return true;
     }
 
-    public bool TryGet(string key, out RedisValue? value)
+    public bool TryGet(string key, [NotNullWhen(true)] out RedisValue? value)
     {
         if (!TryGetEntry(key, out DatabaseEntry? entry))
         {
@@ -97,7 +97,7 @@ class RedisDatabase
         return true;
     }
 
-    public bool TryGetString(string key, out RedisString? value)
+    public bool TryGetString(string key, [NotNullWhen(true)] out RedisString? value)
     {
         if (!TryGet(key, out RedisValue? redisValue) || redisValue is not RedisString redisString)
         {
@@ -106,6 +106,18 @@ class RedisDatabase
         }
 
         value = redisString;
+        return true;
+    }
+
+    public bool TryGetStream(string key, [NotNullWhen(true)] out RedisStream? value)
+    {
+        if (!TryGet(key, out RedisValue? redisValue) || redisValue is not RedisStream redisStream)
+        {
+            value = null;
+            return false;
+        }
+
+        value = redisStream;
         return true;
     }
 
@@ -260,6 +272,7 @@ class RedisDatabase
             return new XAddError("ERR The ID specified in XADD is equal or smaller than the target stream top item");
         }
 
+        // Entry didnt exist so add one to the store
         if (entry == null)
         {   
             store[key] = new DatabaseEntry(new RedisStream(streamList), DateTimeOffset.MaxValue);
@@ -278,6 +291,91 @@ class RedisDatabase
         long resolvedMs = ms ?? DateTimeOffset.Now.ToUnixTimeMilliseconds();
         long resolvedSeq = seq ?? (resolvedMs == lastId.MillisecondsTime ? lastId.SequenceNumber + 1 : 0);
         return new(resolvedMs, resolvedSeq);
+    }
+
+    private static int FindXRangeStart(List<RedisStreamEntry> values, long millisecondsTime, long? sequenceNumber)
+    {
+        // Find smallest index >= targetId
+        RedisStreamId targetId = new(millisecondsTime, sequenceNumber.GetValueOrDefault(0));
+        
+        int lo = 0;
+        int hi = values.Count;
+        int mid;
+        int result = -1;
+
+        while (lo < hi)
+        {
+            mid = lo + (hi - lo) / 2;
+            RedisStreamId midId = values[mid].Id;
+
+            if (midId >= targetId)
+            {
+                result = mid;
+                hi = mid - 1;
+            } else
+            {
+                lo = mid + 1;
+            }
+        }
+
+        return result;
+    }
+
+    private static int FindXRangeEnd(List<RedisStreamEntry> values, long millisecondsTime, long? sequenceNumber)
+    {
+        // Find largest index <= targetId
+        RedisStreamId targetId = sequenceNumber == null 
+            ? new(millisecondsTime + 1, 0) 
+            : new(millisecondsTime, sequenceNumber.Value);
+        
+        int lo = 0;
+        int hi = values.Count;
+        int mid;
+        int result = -1;
+
+        while (lo < hi)
+        {
+            mid = lo + (hi - lo) / 2;
+            RedisStreamId midId = values[mid].Id;
+
+            if (midId <= targetId)
+            {
+                result = mid;
+                lo = mid + 1;
+            } else
+            {
+                hi = mid - 1;
+            }
+        }
+
+        return result;
+    }
+
+    public IReadOnlyList<RedisStreamEntry>? XRange(string key, 
+        long startMillisecondsTime,
+        long? startSequenceNumber,
+        long endMillisecondsTime,
+        long? endSequenceNumber
+        )
+    {
+        if (!TryGetStream(key, out RedisStream? stream))
+        {
+            return null;
+        }
+
+        int startIndex = FindXRangeStart(stream.Values, startMillisecondsTime, startSequenceNumber);
+        int endIndex = FindXRangeEnd(stream.Values, endMillisecondsTime, endSequenceNumber);
+
+        // If startIndex == -1 then endIndex should also == -1
+        // but this will short circuit anyway
+        if (startIndex == -1 || endIndex == -1)
+        {
+            // Could not find
+            return Array.Empty<RedisStreamEntry>();
+        }
+
+        // Inclusive range
+        return stream.Values[startIndex..(endIndex + 1)];
     }
     
 }
