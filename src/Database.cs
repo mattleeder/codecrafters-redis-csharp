@@ -376,5 +376,24 @@ class RedisDatabase
         // Inclusive range
         return stream.Values[startIndex..(endIndex + 1)];
     }
+
+    public IReadOnlyList<RedisStreamEntry>? XRead(string key, RedisStreamId start)
+    {
+        if (!TryGetStream(key, out RedisStream? stream))
+        {
+            return null;
+        }
+
+        int startIndex = FindXRangeStart(stream.Values, start);
+
+        if (startIndex == -1)
+        {
+            // Could not find
+            return Array.Empty<RedisStreamEntry>();
+        }
+
+        // Inclusive range
+        return stream.Values[startIndex..stream.Values.Count];
+    }
     
 }

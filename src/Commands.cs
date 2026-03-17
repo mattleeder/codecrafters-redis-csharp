@@ -128,6 +128,14 @@ static class CommandRegistry
             3,
             null,
             args => new XRangeCommand(args)
+        )},
+
+        {"XREAD", new (
+            "XREAD",
+            3, // treat streams as arg
+            3,
+            null,
+            args => new XReadCommand(args)
         )}
     };
 
@@ -588,7 +596,7 @@ class XRangeCommand : ICommand
 
         if (idParts.Length > 2)
         {
-            throw new CommandParserException("Expected id to be of the form <number>-<number> or *");
+            throw new CommandParserException("Expected id to be of the form <number>-<number>");
         }
 
         if (!long.TryParse(idParts[0], out long millisecondsTime))
@@ -646,6 +654,83 @@ class XRangeCommand : ICommand
         for (int i = 0; i < values.Count; i++)
         {
             streamEntry = values[i];
+            RespWriter.WriteArrayHeader(2, context.Encoding, writer);
+            RespWriter.WriteBulkString(streamEntry.Id.AsString(), context.Encoding, writer);
+
+            foreach (KeyValuePair<string, string> kvp in streamEntry.ValuePairs)
+            {
+                RespWriter.WriteArrayHeader(2, context.Encoding, writer);
+                RespWriter.WriteBulkString(kvp.Key, context.Encoding, writer);
+                RespWriter.WriteBulkString(kvp.Value, context.Encoding, writer);
+            }
+        }
+    }
+}
+
+class XReadCommand : ICommand
+{
+    private readonly string key;
+    private readonly RedisStreamId id;
+
+    private static RedisStreamId ParseId(string idString)
+    {
+        string[] idParts = idString.Split("-");
+
+        if (idParts.Length != 2)
+        {
+            throw new CommandParserException("Expected id to be of the form <number>-<number>");
+        }
+
+        if (!long.TryParse(idParts[0], out long millisecondsTime))
+        {
+            throw new CommandParserException($"Could not parse {idParts[0]} as milliseconds time");
+        }
+
+        if (!long.TryParse(idParts[1], out long sequenceNumber))
+        {
+            throw new CommandParserException($"Could not parse {idParts[0]} as milliseconds time");
+        }
+
+        return new(millisecondsTime, sequenceNumber);
+    }
+
+    public XReadCommand(string [] args)
+    {
+        // Length must be checked before calling
+        // Mandatory args
+        if (args[0] != "streams")
+        {
+            throw new CommandParserException($"Expected XREAD streams not XREAD {args[0]}");
+        }
+        key = args[1];
+        id = ParseId(args[2]);
+    }
+
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
+    {
+        IReadOnlyList<RedisStreamEntry>? values = context.Database.XRead(key, id);
+
+        if (values == null) {
+            RespWriter.WriteBulkString(null, context.Encoding, writer);
+            return;
+        }
+
+        // An xread response is
+        // A RESP array of arrays
+        // Each inner array has 2 elements
+        //  1. The stream key
+        //  2. An array of arrays that contain 2 parts:
+        //      1. The entry's ID as a bulk string
+        //      2. An array of key value pairs as bulk strings in the order they were added
+        RedisStreamEntry streamEntry;
+        RespWriter.WriteArrayHeader(values.Count, context.Encoding, writer);
+        for (int i = 0; i < values.Count; i++)
+        {
+            streamEntry = values[i];
+            RespWriter.WriteArrayHeader(2, context.Encoding, writer);
+            RespWriter.WriteBulkString(key, context.Encoding, writer);
+            
+            RespWriter.WriteArrayHeader(streamEntry.ValuePairs.Count, context.Encoding, writer);
             RespWriter.WriteArrayHeader(2, context.Encoding, writer);
             RespWriter.WriteBulkString(streamEntry.Id.AsString(), context.Encoding, writer);
 
