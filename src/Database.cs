@@ -293,13 +293,16 @@ class RedisDatabase
         return new(resolvedMs, resolvedSeq);
     }
 
-    private static int FindXRangeStart(List<RedisStreamEntry> values, long millisecondsTime, long? sequenceNumber)
+    private static int FindXRangeStart(List<RedisStreamEntry> values, RedisStreamId? start)
     {
         // Find smallest index >= targetId
-        RedisStreamId targetId = new(millisecondsTime, sequenceNumber.GetValueOrDefault(0));
+        if (start == null)
+        {
+            return 0;
+        }
         
         int lo = 0;
-        int hi = values.Count;
+        int hi = values.Count; // If Count >= 1 we will do at least 1 iteration else return -1
         int mid;
         int result = -1;
 
@@ -308,7 +311,7 @@ class RedisDatabase
             mid = lo + (hi - lo) / 2;
             RedisStreamId midId = values[mid].Id;
 
-            if (midId >= targetId)
+            if (midId >= start)
             {
                 result = mid;
                 hi = mid - 1;
@@ -321,15 +324,16 @@ class RedisDatabase
         return result;
     }
 
-    private static int FindXRangeEnd(List<RedisStreamEntry> values, long millisecondsTime, long? sequenceNumber)
+    private static int FindXRangeEnd(List<RedisStreamEntry> values, RedisStreamId? end)
     {
         // Find largest index <= targetId
-        RedisStreamId targetId = sequenceNumber == null 
-            ? new(millisecondsTime + 1, 0) 
-            : new(millisecondsTime, sequenceNumber.Value);
+        if (end == null)
+        {
+            return values.Count;
+        }
         
         int lo = 0;
-        int hi = values.Count;
+        int hi = values.Count; // If Count >= 1 we will do at least 1 iteration else return -1
         int mid;
         int result = -1;
 
@@ -338,7 +342,7 @@ class RedisDatabase
             mid = lo + (hi - lo) / 2;
             RedisStreamId midId = values[mid].Id;
 
-            if (midId <= targetId)
+            if (midId <= end)
             {
                 result = mid;
                 lo = mid + 1;
@@ -351,20 +355,15 @@ class RedisDatabase
         return result;
     }
 
-    public IReadOnlyList<RedisStreamEntry>? XRange(string key, 
-        long startMillisecondsTime,
-        long? startSequenceNumber,
-        long endMillisecondsTime,
-        long? endSequenceNumber
-        )
+    public IReadOnlyList<RedisStreamEntry>? XRange(string key, RedisStreamId? start, RedisStreamId? end)
     {
         if (!TryGetStream(key, out RedisStream? stream))
         {
             return null;
         }
 
-        int startIndex = FindXRangeStart(stream.Values, startMillisecondsTime, startSequenceNumber);
-        int endIndex = FindXRangeEnd(stream.Values, endMillisecondsTime, endSequenceNumber);
+        int startIndex = FindXRangeStart(stream.Values, start);
+        int endIndex = FindXRangeEnd(stream.Values, end);
 
         // If startIndex == -1 then endIndex should also == -1
         // but this will short circuit anyway

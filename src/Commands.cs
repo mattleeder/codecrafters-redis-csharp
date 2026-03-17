@@ -569,10 +569,48 @@ class XAddCommand : ICommand
 class XRangeCommand : ICommand
 {
     private readonly string key;
-    private readonly long startMillisecondsTime;
-    private readonly long? startSequenceNumber;
-    private readonly long endMillisecondsTime;
-    private readonly long? endSequenceNumber;
+    private readonly RedisStreamId? start;
+    private readonly RedisStreamId? end;
+
+    private static RedisStreamId? ParseRangeId(string id, bool isStart)
+    {
+        if (isStart && id == "-")
+        {
+            return null; // beginning of stream
+        }
+
+        if (!isStart && id == "+")
+        {
+            return null; // end of stream
+        }
+
+        string[] idParts = id.Split("-");
+
+        if (idParts.Length > 2)
+        {
+            throw new CommandParserException("Expected id to be of the form <number>-<number> or *");
+        }
+
+        if (!long.TryParse(idParts[0], out long millisecondsTime))
+        {
+            throw new CommandParserException($"Could not parse {idParts[0]} as milliseconds time");
+        }
+
+        long sequenceNumber;
+        if (idParts.Length == 2)
+        {
+            if (!long.TryParse(idParts[1], out sequenceNumber))
+            {
+                throw new CommandParserException($"Could not parse {idParts[1]} as sequence number");
+            }
+        }
+        else
+        {
+            sequenceNumber = isStart ? 0 : long.MaxValue;
+        }
+
+        return new(millisecondsTime, sequenceNumber);            
+    }
     
     public XRangeCommand(string[] args)
     {
@@ -582,57 +620,21 @@ class XRangeCommand : ICommand
         string startId = args[1];
         string endId = args[2];
 
-        string[] startIdParts = startId.Split("-");
-        string[] endIdParts = endId.Split("-");
+        start = ParseRangeId(startId, true);
+        end = ParseRangeId(endId, false);
 
-        if (startIdParts.Length > 2 || endIdParts.Length > 2)
-        {
-            throw new CommandParserException("Expected id to be of the form <number>-<number> or *");
-        }
-
-        if (!long.TryParse(startIdParts[0], out startMillisecondsTime))
-        {
-            throw new CommandParserException($"Could not parse {startIdParts[0]} as milliseconds time");
-        }
-
-        if (!long.TryParse(endIdParts[0], out endMillisecondsTime))
-        {
-            throw new CommandParserException($"Could not parse {endIdParts[0]} as milliseconds time");
-        }
-
-        if (startIdParts.Length == 2)
-        {
-            if (!long.TryParse(startIdParts[1], out long parsedStartSequenceNumber))
-            {
-                throw new CommandParserException($"Could not parse {startIdParts[1]} as sequence number");
-            }
-            startSequenceNumber = parsedStartSequenceNumber;
-        }
-
-        if (endIdParts.Length == 2)
-        {
-            if (!long.TryParse(endIdParts[1], out long parsedEndSequenceNumber))
-            {
-                throw new CommandParserException($"Could not parse {endIdParts[1]} as sequence number");
-            }
-            endSequenceNumber = parsedEndSequenceNumber;
-        }
+        Console.WriteLine($"Start: {start?.MillisecondsTime}-{start?.SequenceNumber}");
+        Console.WriteLine($"End: {end?.MillisecondsTime}-{end?.SequenceNumber}");
     }
 
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
     {
-        IReadOnlyList<RedisStreamEntry>? values = context.Database.XRange(
-            key,
-            startMillisecondsTime,
-            startSequenceNumber,
-            endMillisecondsTime,
-            endSequenceNumber);
+        IReadOnlyList<RedisStreamEntry>? values = context.Database.XRange(key, start, end);
 
         if (values == null) {
             RespWriter.WriteBulkString(null, context.Encoding, writer);
             return;
         }
-
 
         // An xrange response is
         // A RESP array of arrays
