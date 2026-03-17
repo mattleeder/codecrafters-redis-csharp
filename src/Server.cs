@@ -34,7 +34,7 @@ class Server
 
     private async Task HandleBadClientMessage(TcpClient client, Stream stream, Exception exception)
     {
-        logger.LogWarning("{Exception Message}", exception.Message);
+        logger.LogWarning("{Exception}", exception);
         ArrayBufferWriter<byte> writer = new();
         RespWriter.WriteSimpleError(exception.Message, encoding, writer);
         await stream.WriteAsync(writer.WrittenMemory);
@@ -43,7 +43,7 @@ class Server
 
     private async Task HandleServerError(TcpClient client, Stream stream, Exception exception)
     {
-        logger.LogError("{Exception Message}", exception.Message);
+        logger.LogError("{Exception}", exception);
         ArrayBufferWriter<byte> writer = new();
         RespWriter.WriteSimpleError("Server error", encoding, writer);
         await stream.WriteAsync(writer.WrittenMemory);

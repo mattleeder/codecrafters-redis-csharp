@@ -133,7 +133,7 @@ static class CommandRegistry
         {"XREAD", new (
             "XREAD",
             3, // treat streams as arg
-            3,
+            -1,
             null,
             args => new XReadCommand(args)
         )}
@@ -669,8 +669,41 @@ class XRangeCommand : ICommand
 
 class XReadCommand : ICommand
 {
-    private readonly string key;
-    private readonly RedisStreamId id;
+    private readonly string[] keys;
+    private readonly RedisStreamId[] ids;
+
+    private static int FindIdIndex(string[] args)
+    {
+        // Find smallest index containing '-'
+        int lo = 0;
+        int hi = args.Length - 1;
+        int mid;
+        int result = -1;
+        string midArg;
+
+        while (lo <= hi)
+        {
+            mid = lo + (hi - lo) / 2;
+            midArg = args[mid];
+
+            if (midArg.Contains('-'))
+            {
+                result = mid;
+                hi = mid - 1;
+            }
+            else
+            {
+                lo = mid + 1;
+            }
+        }
+
+        if (result == - 1)
+        {
+            throw new CommandParserException("Could not find id list");
+        }
+
+        return result;
+    }
 
     private static RedisStreamId ParseId(string idString)
     {
@@ -702,18 +735,29 @@ class XReadCommand : ICommand
         {
             throw new CommandParserException($"Expected XREAD streams not XREAD {args[0]}");
         }
-        key = args[1];
-        id = ParseId(args[2]);
+
+        int idIndex = FindIdIndex(args[1..args.Length]) + 1; // + 1 For args[0] == "streams"
+        Console.WriteLine($"idIndex: {idIndex}");
+
+        keys = args[1..idIndex];
+        string[] unparsedIds = args[idIndex..];
+
+        if (keys.Length != unparsedIds.Length)
+        {
+            throw new CommandParserException($"Expected same number of keys and ids but got {keys.Length} keys and {unparsedIds.Length} ids");
+        }
+
+        ids = unparsedIds.Select(ParseId).ToArray();
     }
 
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
     {
-        IReadOnlyList<RedisStreamEntry>? values = context.Database.XRead(key, id);
+        IReadOnlyList<RedisStreamEntry>?[] streams = context.Database.XRead(keys, ids);
 
-        if (values == null) {
-            RespWriter.WriteBulkString(null, context.Encoding, writer);
-            return;
-        }
+        // if (values == null) {
+        //     RespWriter.WriteBulkString(null, context.Encoding, writer);
+        //     return;
+        // }
 
         // An xread response is
         // A RESP array of arrays
@@ -722,23 +766,36 @@ class XReadCommand : ICommand
         //  2. An array of arrays that contain 2 parts:
         //      1. The entry's ID as a bulk string
         //      2. An array of key value pairs as bulk strings in the order they were added
+        IReadOnlyList<RedisStreamEntry>? values;
         RedisStreamEntry streamEntry;
-        RespWriter.WriteArrayHeader(values.Count, context.Encoding, writer);
-        for (int i = 0; i < values.Count; i++)
-        {
-            streamEntry = values[i];
-            RespWriter.WriteArrayHeader(2, context.Encoding, writer);
-            RespWriter.WriteBulkString(key, context.Encoding, writer);
-            
-            RespWriter.WriteArrayHeader(streamEntry.ValuePairs.Count, context.Encoding, writer);
-            RespWriter.WriteArrayHeader(2, context.Encoding, writer);
-            RespWriter.WriteBulkString(streamEntry.Id.AsString(), context.Encoding, writer);
 
-            foreach (KeyValuePair<string, string> kvp in streamEntry.ValuePairs)
+        RespWriter.WriteArrayHeader(streams.Length, context.Encoding, writer);
+        for (int i = 0; i < streams.Length; i++)
+        {
+            values = streams[i];
+
+            if (values == null) {
+                RespWriter.WriteBulkString(null, context.Encoding, writer);
+                continue;
+            }
+
+            RespWriter.WriteArrayHeader(2, context.Encoding, writer);
+            RespWriter.WriteBulkString(keys[i], context.Encoding, writer);
+            RespWriter.WriteArrayHeader(values.Count, context.Encoding, writer);
+            for (int j = 0; j < values.Count; j++)
             {
+                
+                streamEntry = values[j];
                 RespWriter.WriteArrayHeader(2, context.Encoding, writer);
-                RespWriter.WriteBulkString(kvp.Key, context.Encoding, writer);
-                RespWriter.WriteBulkString(kvp.Value, context.Encoding, writer);
+                RespWriter.WriteBulkString(streamEntry.Id.AsString(), context.Encoding, writer);
+
+                foreach (KeyValuePair<string, string> kvp in streamEntry.ValuePairs)
+                {
+                    RespWriter.WriteArrayHeader(2, context.Encoding, writer);
+
+                    RespWriter.WriteBulkString(kvp.Key, context.Encoding, writer);
+                    RespWriter.WriteBulkString(kvp.Value, context.Encoding, writer);
+                }
             }
         }
     }

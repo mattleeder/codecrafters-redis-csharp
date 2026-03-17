@@ -305,11 +305,12 @@ class RedisDatabase
         int hi = values.Count - 1;
         int mid;
         int result = -1;
+        RedisStreamId midId;
 
         while (lo <= hi)
         {
             mid = lo + (hi - lo) / 2;
-            RedisStreamId midId = values[mid].Id;
+            midId = values[mid].Id;
 
             if (midId >= start)
             {
@@ -336,11 +337,12 @@ class RedisDatabase
         int hi = values.Count - 1;
         int mid;
         int result = -1;
+        RedisStreamId midId;
 
         while (lo <= hi)
         {
             mid = lo + (hi - lo) / 2;
-            RedisStreamId midId = values[mid].Id;
+            midId = values[mid].Id;
 
             if (midId <= end)
             {
@@ -377,7 +379,7 @@ class RedisDatabase
         return stream.Values[startIndex..(endIndex + 1)];
     }
 
-    public IReadOnlyList<RedisStreamEntry>? XRead(string key, RedisStreamId start)
+    private IReadOnlyList<RedisStreamEntry>? XReadSingleStream(string key, RedisStreamId start)
     {
         if (!TryGetStream(key, out RedisStream? stream))
         {
@@ -394,6 +396,11 @@ class RedisDatabase
 
         // Inclusive range
         return stream.Values[startIndex..stream.Values.Count];
+    }
+
+    public IReadOnlyList<RedisStreamEntry>?[] XRead(string[] keys, RedisStreamId[] starts)
+    {
+        return keys.Zip(starts, XReadSingleStream).ToArray();
     }
     
 }
