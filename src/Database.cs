@@ -300,18 +300,16 @@ class RedisDatabase
         {
             return 0;
         }
-        Console.WriteLine($"Searching for start {start.Value.MillisecondsTime}-{start.Value.SequenceNumber}");
         
         int lo = 0;
-        int hi = values.Count; // If Count >= 1 we will do at least 1 iteration else return -1
+        int hi = values.Count - 1;
         int mid;
         int result = -1;
 
-        while (lo < hi)
+        while (lo <= hi)
         {
             mid = lo + (hi - lo) / 2;
             RedisStreamId midId = values[mid].Id;
-            Console.WriteLine($"Mid is {midId.MillisecondsTime}-{midId.SequenceNumber}");
 
             if (midId >= start)
             {
@@ -333,18 +331,16 @@ class RedisDatabase
         {
             return values.Count - 1;
         }
-        Console.WriteLine($"Searching for start {end.Value.MillisecondsTime}-{end.Value.SequenceNumber}");
         
         int lo = 0;
-        int hi = values.Count; // If Count >= 1 we will do at least 1 iteration else return -1
+        int hi = values.Count - 1;
         int mid;
         int result = -1;
 
-        while (lo < hi)
+        while (lo <= hi)
         {
             mid = lo + (hi - lo) / 2;
             RedisStreamId midId = values[mid].Id;
-            Console.WriteLine($"Mid is {midId.MillisecondsTime}-{midId.SequenceNumber}");
 
             if (midId <= end)
             {
