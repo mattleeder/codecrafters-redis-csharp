@@ -1,6 +1,7 @@
 // In-memory key-value database
 using System.Text;
 using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics;
 
 namespace RedisClone;
 
@@ -300,6 +301,38 @@ class RedisDatabase
         return new(resolvedMs, resolvedSeq);
     }
 
+    private enum SearchBound { First, Last }
+    private enum SearchInclusive { Inclusive, Exclusive }
+    private static int BinarySearch(List<RedisStreamEntry> values, RedisStreamId target, SearchBound searchBound, SearchInclusive inclusive)
+    {
+        Func<int, bool> condition = (inclusive, searchBound) switch
+        {
+            (SearchInclusive.Inclusive, SearchBound.First) => mid => values[mid].Id >= target,
+            (SearchInclusive.Inclusive, SearchBound.Last) => mid => values[mid].Id <= target,
+            (SearchInclusive.Exclusive, SearchBound.First) => mid => values[mid].Id > target,
+            (SearchInclusive.Exclusive, SearchBound.Last) => mid => values[mid].Id < target,
+            _ => throw new ArgumentException("Invalid search parameters")
+        };
+
+        int lo = 0, hi = values.Count - 1, result = -1;
+        while (lo <= hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            if (condition(mid)) 
+            { 
+                result = mid;
+                if (searchBound == SearchBound.First) hi = mid - 1;
+                else lo = mid + 1;
+            }
+            else 
+            {
+                if (searchBound == SearchBound.First) lo = mid + 1;
+                else hi = mid - 1;
+            }
+        }
+        return result;
+    }
+
     private static int FindXRangeStart(List<RedisStreamEntry> values, RedisStreamId? start)
     {
         // Find smallest index >= targetId
@@ -307,29 +340,8 @@ class RedisDatabase
         {
             return 0;
         }
-        
-        int lo = 0;
-        int hi = values.Count - 1;
-        int mid;
-        int result = -1;
-        RedisStreamId midId;
 
-        while (lo <= hi)
-        {
-            mid = lo + (hi - lo) / 2;
-            midId = values[mid].Id;
-
-            if (midId >= start)
-            {
-                result = mid;
-                hi = mid - 1;
-            } else
-            {
-                lo = mid + 1;
-            }
-        }
-
-        return result;
+        return BinarySearch(values, start.Value, SearchBound.First, SearchInclusive.Inclusive);
     }
 
     private static int FindXRangeEnd(List<RedisStreamEntry> values, RedisStreamId? end)
@@ -339,29 +351,8 @@ class RedisDatabase
         {
             return values.Count - 1;
         }
-        
-        int lo = 0;
-        int hi = values.Count - 1;
-        int mid;
-        int result = -1;
-        RedisStreamId midId;
 
-        while (lo <= hi)
-        {
-            mid = lo + (hi - lo) / 2;
-            midId = values[mid].Id;
-
-            if (midId <= end)
-            {
-                result = mid;
-                lo = mid + 1;
-            } else
-            {
-                hi = mid - 1;
-            }
-        }
-
-        return result;
+        return BinarySearch(values, end.Value, SearchBound.Last, SearchInclusive.Inclusive);
     }
 
     public IReadOnlyList<RedisStreamEntry>? XRange(string key, RedisStreamId? start, RedisStreamId? end)
@@ -393,29 +384,8 @@ class RedisDatabase
         {
             return 0;
         }
-        
-        int lo = 0;
-        int hi = values.Count - 1;
-        int mid;
-        int result = -1;
-        RedisStreamId midId;
 
-        while (lo <= hi)
-        {
-            mid = lo + (hi - lo) / 2;
-            midId = values[mid].Id;
-
-            if (midId > start)
-            {
-                result = mid;
-                hi = mid - 1;
-            } else
-            {
-                lo = mid + 1;
-            }
-        }
-
-        return result;
+        return BinarySearch(values, start.Value, SearchBound.First, SearchInclusive.Exclusive);
     }
 
     private IReadOnlyList<RedisStreamEntry>? XReadSingleStream(string key, RedisStreamId start)
@@ -437,26 +407,39 @@ class RedisDatabase
         return stream.Values[startIndex..stream.Values.Count];
     }
 
-    public XReadTopResult XReadTop(string key)
+    public RedisStreamId? GetStreamTop(string key)
     {
-        if (!TryGetStream(key, out RedisStream? stream))
-        {
-            return new XReadTopNotStream();
-        }
-
-        if (stream.Values.Count == 0)
-        {
-            // Could not find
-            return new XReadTopEmpty();
-        }
-
-        // Inclusive range
-        return new XReadTopSuccess(stream.Values[^1]);
+        if (!TryGetStream(key, out RedisStream? stream) || stream.Values.Count == 0)
+            return null;
+        return stream.Values[^1].Id;
     }
 
     public IReadOnlyList<RedisStreamEntry>?[] XRead(string[] keys, RedisStreamId[] starts)
     {
-        return keys.Zip(starts, XReadSingleStream).ToArray();
+        return keys.Zip(starts, (key, start) => XReadSingleStream(key, start)).ToArray();
+    }
+
+    public long? Incr(string key)
+    {
+        if (!TryGetEntry(key, out DatabaseEntry? entry))
+        {
+            Set(key, "0", DateTimeOffset.MaxValue);
+            return 0;
+        }
+
+        if (entry.Value is not RedisString value)
+        {
+            return null;
+        }
+
+        if(!long.TryParse(value.Value, out long parsedLong))
+        {
+            return null;
+        }
+
+        
+        Set(key, parsedLong++.ToString(), entry.ExpiryTime);
+        return parsedLong;
     }
     
 }

@@ -133,13 +133,21 @@ static class CommandRegistry
 
         {"XREAD", new (
             "XREAD",
-            3, // treat streams as arg
+            3, // treat "streams" as arg
             -1,
             new CommandFlag[]
             {
                 new("BLOCK", 1)
             },
             args => new XReadCommand(args)
+        )},
+
+        {"INCR", new (
+            "INCR",
+            1,
+            1,
+            null,
+            args => new IncrCommand(args)
         )}
     };
 
@@ -699,46 +707,13 @@ class XReadCommand : IBlockingCommand
     public string[] BlockingKeys { get => keys; }
     public int WaitTimeMs { get => blockMilliseconds; }
 
-    private static int FindIdIndex(string[] args)
-    {
-        // Find smallest index containing '-'
-        int lo = 0;
-        int hi = args.Length - 1;
-        int mid;
-        int result = -1;
-        string midArg;
-
-        while (lo <= hi)
-        {
-            mid = lo + (hi - lo) / 2;
-            midArg = args[mid];
-
-            if (midArg.Contains('-'))
-            {
-                result = mid;
-                hi = mid - 1;
-            }
-            else
-            {
-                lo = mid + 1;
-            }
-        }
-
-        if (result == - 1)
-        {
-            throw new CommandParserException("Could not find id list");
-        }
-
-        return result;
-    }
-
     private static RedisStreamId ParseId(string idString)
     {
         string[] idParts = idString.Split("-");
 
         if (idParts.Length != 2)
         {
-            throw new CommandParserException("Expected id to be of the form <number>-<number>");
+            throw new CommandParserException($"Expected id to be of the form <number>-<number> but got {idString}");
         }
 
         if (!long.TryParse(idParts[0], out long millisecondsTime))
@@ -775,17 +750,14 @@ class XReadCommand : IBlockingCommand
         }
         else
         {
-            int idIndex = FindIdIndex(args[keysStart..args.Length]) + keysStart; // Start from (streamsIndex + 1)
-
-            keys = args[keysStart..idIndex];
-            string[] unparsedIds = args[idIndex..];
-
-            if (keys.Length != unparsedIds.Length)
+            if ((args.Length - keysStart) % 2 != 0)
             {
-                throw new CommandParserException($"Expected same number of keys and ids but got {keys.Length} keys and {unparsedIds.Length} ids");
+                throw new CommandParserException($"Expected same number of keys and ids but got an uneven number of keys and ids");
             }
 
-            ids = unparsedIds.Select(ParseId).ToArray();
+            int idIndex = keysStart + ((args.Length - keysStart) / 2);
+            keys = args[keysStart..idIndex];
+            ids = args[idIndex..].Select(ParseId).ToArray();
         }
 
 
@@ -814,6 +786,7 @@ class XReadCommand : IBlockingCommand
         }
     }
 
+
     public bool IsBlocked(RedisContext context)
     {
         if (!isBlocking)
@@ -821,27 +794,16 @@ class XReadCommand : IBlockingCommand
             return false;
         }
 
-        // On only next we need to store the last added streamId and use this for execute
-        // then return true as it is blocking
-        // after we have stored the last added streamId, then ids.Length == 1
-        // and this block will not be called
+        // For $ IDs we snapshot the current stream top here on first call.
+        // This is the only place we have access to context before being parked.
+        // We need to store the last added streamId and use this for execute,
+        // then return true as it is blocking.
+        // After we have stored the last added streamId, then ids.Length == 1
+        // and this block will not be called again.
         if (onlyNext && ids.Length == 0)
         {
-            XReadTopResult result = context.Database.XReadTop(keys[0]);
-            switch (result)
-            {
-                case XReadTopSuccess success:
-                    ids = new RedisStreamId[] { success.StreamEntry.Id };
-                    break;
-                case XReadTopEmpty:
-                    ids = new RedisStreamId[] { new(0, 0) };
-                    break;
-                case XReadTopNotStream:
-                    break;
-                default:
-                    throw new CommandExecutorException("Unhandled XReadTopResult");
-
-            }
+            RedisStreamId? result = context.Database.GetStreamTop(keys[0]);
+            ids = new RedisStreamId[] { result.GetValueOrDefault(new(0, 0)) };
             return true;
         }
 
@@ -914,6 +876,26 @@ class XReadCommand : IBlockingCommand
                 }
             }
         }
+    }
+}
+
+class IncrCommand : ICommand
+{
+    private readonly string key;
+    public IncrCommand(string[] args)
+    {
+        key = args[0];
+    }
+
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
+    {
+        long? result = context.Database.Incr(key);
+        if (result == null)
+        {
+            RespWriter.WriteSimpleError("Not integer", context.Encoding, writer);
+            return;
+        }
+        RespWriter.WriteInteger(result.Value, context.Encoding, writer);
     }
 }
 
