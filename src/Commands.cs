@@ -148,6 +148,14 @@ static class CommandRegistry
             1,
             null,
             args => new IncrCommand(args)
+        )},
+
+        {"MULTI", new (
+            "MULTI",
+            0,
+            0,
+            null,
+            args => new MultiCommand(args)
         )}
     };
 
@@ -898,6 +906,19 @@ class IncrCommand : ICommand
         {
             RespWriter.WriteSimpleError(exception.Message, context.Encoding, writer);
         }
+    }
+}
+
+class MultiCommand : ICommand
+{
+    public MultiCommand(string[] args)
+    {
+        
+    }
+
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
+    {
+        RespWriter.WriteSimpleString("OK", context.Encoding, writer);
     }
 }
 
