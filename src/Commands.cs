@@ -156,6 +156,14 @@ static class CommandRegistry
             0,
             null,
             args => new MultiCommand(args)
+        )},
+
+        {"EXEC", new (
+            "EXEC",
+            0,
+            0,
+            null,
+            args => new ExecCommand(args)
         )}
     };
 
@@ -919,6 +927,19 @@ class MultiCommand : ICommand
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
     {
         RespWriter.WriteSimpleString("OK", context.Encoding, writer);
+    }
+}
+
+class ExecCommand : ICommand
+{
+    public ExecCommand(string[] args)
+    {
+        
+    }
+
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
+    {
+        RespWriter.WriteSimpleError("ERR EXEC without MULTI", context.Encoding, writer);
     }
 }
 
