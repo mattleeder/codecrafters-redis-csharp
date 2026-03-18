@@ -10,7 +10,7 @@ interface ICommand
 interface IBlockingCommand : ICommand
 {
     string[] BlockingKeys { get; }
-    int WaitTimeMs { get; }
+    int WaitTimeMs { get; } // MaxBlockTime is 2147483647ms which is ~600hrs
     bool IsBlocked(RedisContext context);
     void OnExpiry(RedisContext context, ArrayBufferWriter<byte> writer); // Writes response when timer expires
 }
@@ -691,6 +691,7 @@ class XReadCommand : IBlockingCommand
 {
     private readonly string[] keys;
     private readonly RedisStreamId[] ids;
+    private readonly bool isBlocking;
     private readonly int blockMilliseconds = 0;
     private IReadOnlyList<RedisStreamEntry>?[]? cachedStreams;
 
@@ -782,21 +783,28 @@ class XReadCommand : IBlockingCommand
 
         if (parsedFlags.HasFlag("BLOCK"))
         {
+            isBlocking = true;
             string[] blockArg = parsedFlags.GetFlagValues("BLOCK");
             if(!int.TryParse(blockArg[0], out blockMilliseconds))
             {
                 throw new CommandParserException($"In BLOCK flag could not parse {blockArg[0]} as int");
             }
+
             if (blockMilliseconds < 0)
             {
                 throw new CommandParserException($"BLOCK time must be > 0 got {blockMilliseconds}");
+            }
+
+            if (blockMilliseconds == 0)
+            {
+                blockMilliseconds = int.MaxValue;
             }
         }
     }
 
     public bool IsBlocked(RedisContext context)
     {
-        if (WaitTimeMs < 0)
+        if (isBlocking)
         {
             return false;
         }
