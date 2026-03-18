@@ -50,6 +50,13 @@ abstract record XAddResult;
 record XAddSuccess(string Id) : XAddResult;
 record XAddNullBulk : XAddResult;
 record XAddError(string Message) : XAddResult;
+
+abstract record XReadTopResult;
+record XReadTopSuccess(RedisStreamEntry StreamEntry) : XReadTopResult;
+record XReadTopEmpty : XReadTopResult;
+record XReadTopNotStream : XReadTopResult;
+
+
 record DatabaseEntry(RedisValue Value, DateTimeOffset ExpiryTime);
 class RedisDatabase
 {
@@ -428,6 +435,23 @@ class RedisDatabase
 
         // Inclusive range
         return stream.Values[startIndex..stream.Values.Count];
+    }
+
+    public XReadTopResult XReadTop(string key)
+    {
+        if (!TryGetStream(key, out RedisStream? stream))
+        {
+            return new XReadTopNotStream();
+        }
+
+        if (stream.Values.Count == 0)
+        {
+            // Could not find
+            return new XReadTopEmpty();
+        }
+
+        // Inclusive range
+        return new XReadTopSuccess(stream.Values[^1]);
     }
 
     public IReadOnlyList<RedisStreamEntry>?[] XRead(string[] keys, RedisStreamId[] starts)

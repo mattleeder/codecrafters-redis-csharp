@@ -690,9 +690,10 @@ class XRangeCommand : ICommand
 class XReadCommand : IBlockingCommand
 {
     private readonly string[] keys;
-    private readonly RedisStreamId[] ids;
+    private RedisStreamId[] ids = Array.Empty<RedisStreamId>();
     private readonly bool isBlocking;
     private readonly int blockMilliseconds = 0;
+    private readonly bool onlyNext = false;
     private IReadOnlyList<RedisStreamEntry>?[]? cachedStreams;
 
     public string[] BlockingKeys { get => keys; }
@@ -765,17 +766,28 @@ class XReadCommand : IBlockingCommand
         }
 
         int keysStart = streamsIndex + 1;
-        int idIndex = FindIdIndex(args[keysStart..args.Length]) + keysStart; // Start from (streamsIndex + 1)
 
-        keys = args[keysStart..idIndex];
-        string[] unparsedIds = args[idIndex..];
-
-        if (keys.Length != unparsedIds.Length)
+        // Check for $ ID
+        if (args[keysStart..].Length == 2 && args[keysStart + 1] == "$")
         {
-            throw new CommandParserException($"Expected same number of keys and ids but got {keys.Length} keys and {unparsedIds.Length} ids");
+            onlyNext = true;
+            keys = new string[] { args[keysStart] };
+        }
+        else
+        {
+            int idIndex = FindIdIndex(args[keysStart..args.Length]) + keysStart; // Start from (streamsIndex + 1)
+
+            keys = args[keysStart..idIndex];
+            string[] unparsedIds = args[idIndex..];
+
+            if (keys.Length != unparsedIds.Length)
+            {
+                throw new CommandParserException($"Expected same number of keys and ids but got {keys.Length} keys and {unparsedIds.Length} ids");
+            }
+
+            ids = unparsedIds.Select(ParseId).ToArray();
         }
 
-        ids = unparsedIds.Select(ParseId).ToArray();
 
         // Parse flags
         CommandInfo commandInfo = CommandRegistry.GetCommandInfo("XREAD");
@@ -807,6 +819,30 @@ class XReadCommand : IBlockingCommand
         if (!isBlocking)
         {
             return false;
+        }
+
+        // On only next we need to store the last added streamId and use this for execute
+        // then return true as it is blocking
+        // after we have stored the last added streamId, then ids.Length == 1
+        // and this block will not be called
+        if (onlyNext && ids.Length == 0)
+        {
+            XReadTopResult result = context.Database.XReadTop(keys[0]);
+            switch (result)
+            {
+                case XReadTopSuccess success:
+                    ids = new RedisStreamId[] { success.StreamEntry.Id };
+                    break;
+                case XReadTopEmpty:
+                    ids = new RedisStreamId[] { new(0, 0) };
+                    break;
+                case XReadTopNotStream:
+                    break;
+                default:
+                    throw new CommandExecutorException("Unhandled XReadTopResult");
+
+            }
+            return true;
         }
 
         cachedStreams = context.Database.XRead(keys, ids);
