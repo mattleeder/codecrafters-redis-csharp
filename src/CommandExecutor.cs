@@ -58,6 +58,12 @@ static class CommandExecutor
 
     private static void HandleCommand(PendingCommand pendingCommand, RedisContext context)
     {
+        // Tasks might block on multiple keys and so will be added to multiple queues
+        // check if the task has already been handled first
+        if (pendingCommand.Tcs.Task.IsCompleted) {
+            return;
+        }
+
         if (pendingCommand.Command is IBlockingCommand blockingCommand && blockingCommand.IsBlocked(context))
         {
             QueueBlockedCommand(pendingCommand);
@@ -71,7 +77,10 @@ static class CommandExecutor
         if (pendingCommand.Command is IWakesBlockedCommands wakingCommand)
         {
             Queue<string> keysToWake = new();
-            keysToWake.Enqueue(wakingCommand.WakingKey);
+            foreach (string key in wakingCommand.WakingKeys)
+            {
+                keysToWake.Enqueue(key);
+            }
 
             while (keysToWake.TryDequeue(out string? key))
             {
@@ -91,13 +100,18 @@ static class CommandExecutor
     {
         // This function is only called when pendingCommand.Command is IBlockingCommand
         IBlockingCommand blockingCommand = (pendingCommand.Command as IBlockingCommand)!;
-        if(!blockedClients.TryGetValue(blockingCommand.BlockingKey, out Queue<BlockedClient>? blockedQueue))
-        {
-            blockedQueue = new();
-            blockedClients[blockingCommand.BlockingKey] = blockedQueue;
-        }
+
         Task timerTask = Task.Delay(blockingCommand.WaitTimeMs);
-        blockedQueue.Enqueue(new BlockedClient(pendingCommand, timerTask));
+        foreach (string key in blockingCommand.BlockingKeys)
+        {
+            if(!blockedClients.TryGetValue(key, out Queue<BlockedClient>? blockedQueue))
+            {
+                blockedQueue = new();
+                blockedClients[key] = blockedQueue;
+            }
+
+            blockedQueue.Enqueue(new BlockedClient(pendingCommand, timerTask));
+        }
     }
 
     private static void ClearExpiredTimers(RedisContext context)
@@ -115,7 +129,8 @@ static class CommandExecutor
                 if (blockedClient.TimerTask.IsCompleted)
                 {
                     ArrayBufferWriter<byte> writer = new();
-                    RespWriter.WriteArrayHeader(-1, context.Encoding, writer);
+                    IBlockingCommand blockingCommand = (blockedClient.PendingCommand.Command as IBlockingCommand)!;
+                    blockingCommand.OnExpiry(context, writer);
                     blockedClient.PendingCommand.Tcs.TrySetResult(writer.WrittenSpan.ToArray());
                 }
                 else
@@ -162,7 +177,10 @@ static class CommandExecutor
 
             if (blockedClient.PendingCommand.Command is IWakesBlockedCommands wakingCommand)
             {
-                keysToWake.Enqueue(wakingCommand.WakingKey);
+                foreach (string key in wakingCommand.WakingKeys)
+                {
+                    keysToWake.Enqueue(key);
+                }
             }
         }
 

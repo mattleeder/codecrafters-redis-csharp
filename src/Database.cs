@@ -379,6 +379,38 @@ class RedisDatabase
         return stream.Values[startIndex..(endIndex + 1)];
     }
 
+    private static int FindXReadStart(List<RedisStreamEntry> values, RedisStreamId? start)
+    {
+        // Find smallest index > targetId
+        if (start == null)
+        {
+            return 0;
+        }
+        
+        int lo = 0;
+        int hi = values.Count - 1;
+        int mid;
+        int result = -1;
+        RedisStreamId midId;
+
+        while (lo <= hi)
+        {
+            mid = lo + (hi - lo) / 2;
+            midId = values[mid].Id;
+
+            if (midId > start)
+            {
+                result = mid;
+                hi = mid - 1;
+            } else
+            {
+                lo = mid + 1;
+            }
+        }
+
+        return result;
+    }
+
     private IReadOnlyList<RedisStreamEntry>? XReadSingleStream(string key, RedisStreamId start)
     {
         if (!TryGetStream(key, out RedisStream? stream))
@@ -386,7 +418,7 @@ class RedisDatabase
             return null;
         }
 
-        int startIndex = FindXRangeStart(stream.Values, start);
+        int startIndex = FindXReadStart(stream.Values, start);
 
         if (startIndex == -1)
         {

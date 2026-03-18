@@ -9,14 +9,15 @@ interface ICommand
 
 interface IBlockingCommand : ICommand
 {
-    string BlockingKey { get; }
+    string[] BlockingKeys { get; }
     int WaitTimeMs { get; }
     bool IsBlocked(RedisContext context);
+    void OnExpiry(RedisContext context, ArrayBufferWriter<byte> writer); // Writes response when timer expires
 }
 
 interface IWakesBlockedCommands : ICommand
 {
-    string WakingKey { get; }
+    string[] WakingKeys { get; }
 }
 
 static class CommandRegistry
@@ -134,7 +135,10 @@ static class CommandRegistry
             "XREAD",
             3, // treat streams as arg
             -1,
-            null,
+            new CommandFlag[]
+            {
+                new("BLOCK", 1)
+            },
             args => new XReadCommand(args)
         )}
     };
@@ -308,13 +312,16 @@ class RPushCommand : IWakesBlockedCommands
 {
     private readonly string key;
     private readonly List<string> values;
-    public string WakingKey => key;
+    private readonly string[] wakingKeys;
+    public string[] WakingKeys => wakingKeys;
     public RPushCommand(string[] args)
     {
         // Length must be checked before calling
         // Mandatory args
         key = args[0];
         values = args[1..].ToList();
+
+        wakingKeys = new string[] { key };
     }
 
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
@@ -333,13 +340,16 @@ class LPushCommand : IWakesBlockedCommands
 {
     private readonly string key;
     private readonly List<string> values;
-    public string WakingKey { get => key; }
+    private readonly string[] wakingKeys;
+    public string[] WakingKeys => wakingKeys;
     public LPushCommand(string[] args)
     {
         // Length must be checked before calling
         // Mandatory args
         key = args[0];
         values = args[1..].ToList();
+
+        wakingKeys = new string[] { key };
     }
 
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
@@ -448,7 +458,7 @@ class LPopCommand : ICommand
 class BLPopCommand : IBlockingCommand
 {
     private readonly string key;
-    public string BlockingKey { get => key; }
+    public string[] BlockingKeys { get; }
     public int WaitTimeMs { get; }
     public BLPopCommand(string[] args)
     {
@@ -462,11 +472,17 @@ class BLPopCommand : IBlockingCommand
             throw new CommandParserException($"BLPop failed to parse {args[1]} to int");
         }
         WaitTimeMs = (int)Math.Ceiling(waitTimeSeconds * 1000);
+        BlockingKeys = new string[] {key};
     }
 
     public bool IsBlocked(RedisContext context)
     {
         return context.Database.Length(key) == 0;
+    }
+
+    public void OnExpiry(RedisContext context, ArrayBufferWriter<byte> writer)
+    {
+        RespWriter.WriteArrayHeader(-1, context.Encoding, writer);
     }
 
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
@@ -502,12 +518,14 @@ class TypeCommand : ICommand
     }
 }
 
-class XAddCommand : ICommand
+class XAddCommand : IWakesBlockedCommands
 {
     private readonly string key;
     private readonly long? millisecondsTime;
     private readonly long? sequenceNumber;
     private readonly string[] fieldValuePairs;
+    private readonly string[] wakingKeys;
+    public string[] WakingKeys => wakingKeys;
 
     public XAddCommand(string[] args)
     {
@@ -551,6 +569,8 @@ class XAddCommand : ICommand
         {
             throw new CommandParserException("Field value must be provided in pairs");
         }
+
+        wakingKeys = new string[] { key };
     }
 
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
@@ -667,10 +687,15 @@ class XRangeCommand : ICommand
     }
 }
 
-class XReadCommand : ICommand
+class XReadCommand : IBlockingCommand
 {
     private readonly string[] keys;
     private readonly RedisStreamId[] ids;
+    private readonly int blockMilliseconds = 0;
+    private IReadOnlyList<RedisStreamEntry>?[]? cachedStreams;
+
+    public string[] BlockingKeys { get => keys; }
+    public int WaitTimeMs { get => blockMilliseconds; }
 
     private static int FindIdIndex(string[] args)
     {
@@ -731,15 +756,17 @@ class XReadCommand : ICommand
     {
         // Length must be checked before calling
         // Mandatory args
-        if (args[0] != "streams")
+        int streamsIndex = Array.FindIndex(args, a => a.Equals("STREAMS", StringComparison.OrdinalIgnoreCase));
+
+        if (streamsIndex == -1)
         {
-            throw new CommandParserException($"Expected XREAD streams not XREAD {args[0]}");
+            throw new CommandParserException($"Could not find 'STREAMS' keyword");
         }
 
-        int idIndex = FindIdIndex(args[1..args.Length]) + 1; // + 1 For args[0] == "streams"
-        Console.WriteLine($"idIndex: {idIndex}");
+        int keysStart = streamsIndex + 1;
+        int idIndex = FindIdIndex(args[keysStart..args.Length]) + keysStart; // Start from (streamsIndex + 1)
 
-        keys = args[1..idIndex];
+        keys = args[keysStart..idIndex];
         string[] unparsedIds = args[idIndex..];
 
         if (keys.Length != unparsedIds.Length)
@@ -748,16 +775,55 @@ class XReadCommand : ICommand
         }
 
         ids = unparsedIds.Select(ParseId).ToArray();
+
+        // Parse flags
+        CommandInfo commandInfo = CommandRegistry.GetCommandInfo("XREAD");
+        FlagParser parsedFlags = new(args[..streamsIndex], commandInfo.Flags);
+
+        if (parsedFlags.HasFlag("BLOCK"))
+        {
+            string[] blockArg = parsedFlags.GetFlagValues("BLOCK");
+            if(!int.TryParse(blockArg[0], out blockMilliseconds))
+            {
+                throw new CommandParserException($"In BLOCK flag could not parse {blockArg[0]} as int");
+            }
+            if (blockMilliseconds < 0)
+            {
+                throw new CommandParserException($"BLOCK time must be > 0 got {blockMilliseconds}");
+            }
+        }
+    }
+
+    public bool IsBlocked(RedisContext context)
+    {
+        if (WaitTimeMs < 0)
+        {
+            return false;
+        }
+
+        cachedStreams = context.Database.XRead(keys, ids);
+        // Count is different to Execute as we need non-empty streams
+        int validStreamCount = cachedStreams.Count(s => s != null && s.Count > 0);
+        
+        if (validStreamCount == 0)
+        {
+            cachedStreams = null;
+            return true;
+        }
+
+        return false;
+    }
+
+    public void OnExpiry(RedisContext context, ArrayBufferWriter<byte> writer)
+    {
+        Console.WriteLine($"XREAD expired with timer {WaitTimeMs}ms");
+        RespWriter.WriteArrayHeader(-1, context.Encoding, writer);
     }
 
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
     {
-        IReadOnlyList<RedisStreamEntry>?[] streams = context.Database.XRead(keys, ids);
-
-        // if (values == null) {
-        //     RespWriter.WriteBulkString(null, context.Encoding, writer);
-        //     return;
-        // }
+        // IsBlocked may already populate cachedStreams if it returned false
+        IReadOnlyList<RedisStreamEntry>?[] streams = cachedStreams ?? context.Database.XRead(keys, ids);
 
         // An xread response is
         // A RESP array of arrays
@@ -765,17 +831,23 @@ class XReadCommand : ICommand
         //  1. The stream key
         //  2. An array of arrays that contain 2 parts:
         //      1. The entry's ID as a bulk string
-        //      2. An array of key value pairs as bulk strings in the order they were added
+        //      2. A flat array of key value pairs as bulk strings in the order they were added
         IReadOnlyList<RedisStreamEntry>? values;
         RedisStreamEntry streamEntry;
 
-        RespWriter.WriteArrayHeader(streams.Length, context.Encoding, writer);
+        // Discard nulls entirely
+        // These mean the stream doesnt exist at all
+        // Whereas an empty means the stream exists
+        // But nothing matched the range
+        int validStreamCount = streams.Count(s => s != null);
+
+        RespWriter.WriteArrayHeader(validStreamCount, context.Encoding, writer);
         for (int i = 0; i < streams.Length; i++)
         {
             values = streams[i];
 
             if (values == null) {
-                RespWriter.WriteBulkString(null, context.Encoding, writer);
+                // Omit
                 continue;
             }
 
@@ -789,10 +861,10 @@ class XReadCommand : ICommand
                 RespWriter.WriteArrayHeader(2, context.Encoding, writer);
                 RespWriter.WriteBulkString(streamEntry.Id.AsString(), context.Encoding, writer);
 
+                RespWriter.WriteArrayHeader(streamEntry.ValuePairs.Count * 2, context.Encoding, writer);
+
                 foreach (KeyValuePair<string, string> kvp in streamEntry.ValuePairs)
                 {
-                    RespWriter.WriteArrayHeader(2, context.Encoding, writer);
-
                     RespWriter.WriteBulkString(kvp.Key, context.Encoding, writer);
                     RespWriter.WriteBulkString(kvp.Value, context.Encoding, writer);
                 }
