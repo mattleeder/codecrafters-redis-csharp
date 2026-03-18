@@ -889,13 +889,15 @@ class IncrCommand : ICommand
 
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
     {
-        long? result = context.Database.Incr(key);
-        if (result == null)
+        try
         {
-            RespWriter.WriteSimpleError("Not integer", context.Encoding, writer);
-            return;
+            long result = context.Database.Incr(key);
+            RespWriter.WriteInteger(result, context.Encoding, writer);
         }
-        RespWriter.WriteInteger(result.Value, context.Encoding, writer);
+        catch (RedisDatabaseException exception)
+        {
+            RespWriter.WriteSimpleError(exception.Message, context.Encoding, writer);
+        }
     }
 }
 

@@ -59,6 +59,10 @@ record XReadTopNotStream : XReadTopResult;
 
 
 record DatabaseEntry(RedisValue Value, DateTimeOffset ExpiryTime);
+class RedisDatabaseException : Exception
+{
+    public RedisDatabaseException(string message) : base(message) {}
+}
 class RedisDatabase
 {
     private readonly Dictionary<string, DatabaseEntry> store;
@@ -419,7 +423,7 @@ class RedisDatabase
         return keys.Zip(starts, (key, start) => XReadSingleStream(key, start)).ToArray();
     }
 
-    public long? Incr(string key)
+    public long Incr(string key)
     {
         if (!TryGetEntry(key, out DatabaseEntry? entry))
         {
@@ -429,15 +433,16 @@ class RedisDatabase
 
         if (entry.Value is not RedisString value)
         {
-            return null;
+            throw new RedisDatabaseException ("ERR value is not an integer or out of range");
         }
 
         if(!long.TryParse(value.Value, out long parsedLong))
         {
-            return null;
+            throw new RedisDatabaseException ("ERR value is not an integer or out of range");
         }
 
-        Set(key, (++parsedLong).ToString(), entry.ExpiryTime);
+        parsedLong++;
+        Set(key, parsedLong.ToString(), entry.ExpiryTime);
         return parsedLong;
     }
     
