@@ -804,7 +804,7 @@ class XReadCommand : IBlockingCommand
 
     public bool IsBlocked(RedisContext context)
     {
-        if (isBlocking)
+        if (!isBlocking)
         {
             return false;
         }
