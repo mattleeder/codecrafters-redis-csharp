@@ -423,8 +423,8 @@ class RedisDatabase
     {
         if (!TryGetEntry(key, out DatabaseEntry? entry))
         {
-            Set(key, "0", DateTimeOffset.MaxValue);
-            return 0;
+            Set(key, "1", DateTimeOffset.MaxValue);
+            return 1;
         }
 
         if (entry.Value is not RedisString value)
@@ -437,8 +437,7 @@ class RedisDatabase
             return null;
         }
 
-        
-        Set(key, parsedLong++.ToString(), entry.ExpiryTime);
+        Set(key, (++parsedLong).ToString(), entry.ExpiryTime);
         return parsedLong;
     }
     
