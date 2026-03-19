@@ -930,6 +930,7 @@ class IncrCommand : ICommand
     }
 }
 
+// @TODO: shouldnt use command queue to write messages
 class MultiCommand : ISessionCommand
 {
     public MultiCommand()
