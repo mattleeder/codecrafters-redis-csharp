@@ -45,4 +45,9 @@ class SessionContext
     {
         return transactionCommands.TryDequeue(out command);
     }
+
+    public int TransactionQueueCount()
+    {
+        return transactionCommands.Count;
+    }
 }

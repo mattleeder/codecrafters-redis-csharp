@@ -946,7 +946,7 @@ class ExecCommand : ISessionCommand
     private bool isTransactionActive;
     public ExecCommand(string[] args)
     {
-        
+        isTransactionActive = false;
     }
 
     public async ValueTask EditSession(SessionContext session)
@@ -955,17 +955,18 @@ class ExecCommand : ISessionCommand
         if (!isTransactionActive)
         {
             return;
-            // throw new SessionException("ERR EXEC without MULTI");
         }
 
+        ArrayBufferWriter<byte> writer = new();
+        RespWriter.WriteArrayHeader(session.TransactionQueueCount(), session.Encoding, writer);
         while (session.GetNextTransactionCommand(out PendingCommand? command))
         {
             await session.CommandChannel.WriteAsync(command);
             byte[] serverMessage = await command.Tcs.Task;
-            await session.RawStream.WriteAsync(serverMessage);
-            // logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
+            writer.Write(serverMessage);
         }
 
+        await session.RawStream.WriteAsync(writer.WrittenSpan.ToArray());
         session.IsTransactionActive = false;
 
         return;
@@ -979,7 +980,7 @@ class ExecCommand : ISessionCommand
             return;
         }
 
-        RespWriter.WriteArrayHeader(0, context.Encoding, writer);
+        // RespWriter.WriteArrayHeader(0, context.Encoding, writer);
     }
 }
 
