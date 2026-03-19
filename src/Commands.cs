@@ -20,6 +20,11 @@ interface IWakesBlockedCommands : ICommand
     string[] WakingKeys { get; }
 }
 
+interface ISessionCommand : ICommand
+{
+    ValueTask EditSession(SessionContext session);
+}
+
 static class CommandRegistry
 {
     private static readonly Dictionary<string, CommandInfo> registry = new(StringComparer.OrdinalIgnoreCase)
@@ -917,11 +922,17 @@ class IncrCommand : ICommand
     }
 }
 
-class MultiCommand : ICommand
+class MultiCommand : ISessionCommand
 {
     public MultiCommand(string[] args)
     {
         
+    }
+
+    public ValueTask EditSession(SessionContext session)
+    {
+        session.IsTransactionActive = true;
+        return new();
     }
 
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
@@ -930,16 +941,45 @@ class MultiCommand : ICommand
     }
 }
 
-class ExecCommand : ICommand
+class ExecCommand : ISessionCommand
 {
+    private bool isTransactionActive;
     public ExecCommand(string[] args)
     {
         
     }
 
+    public async ValueTask EditSession(SessionContext session)
+    {
+        isTransactionActive = session.IsTransactionActive;
+        if (!isTransactionActive)
+        {
+            return;
+            // throw new SessionException("ERR EXEC without MULTI");
+        }
+
+        while (session.GetNextTransactionCommand(out PendingCommand? command))
+        {
+            await session.CommandChannel.WriteAsync(command);
+            byte[] serverMessage = await command.Tcs.Task;
+            await session.RawStream.WriteAsync(serverMessage);
+            // logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
+        }
+
+        session.IsTransactionActive = false;
+
+        return;
+    }
+
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
     {
-        RespWriter.WriteSimpleError("ERR EXEC without MULTI", context.Encoding, writer);
+        if (!isTransactionActive)
+        {
+            RespWriter.WriteSimpleError("ERR EXEC without MULTI", context.Encoding, writer);
+            return;
+        }
+
+        RespWriter.WriteArrayHeader(0, context.Encoding, writer);
     }
 }
 
