@@ -14,6 +14,7 @@ class Server
     private readonly ChannelWriter<PendingCommand> commandChannel;
     private readonly ILogger<Server> logger;
     private readonly IStreamFactory streamFactory;
+    private readonly Func<Stream, SimpleBufferedStream, ChannelWriter<PendingCommand>, SessionContext> sessionContextFactory;
 
     public Server(
         TcpListener listener, 
@@ -21,7 +22,8 @@ class Server
         RespReader respReader, 
         ChannelWriter<PendingCommand> commandChannel,
         ILogger<Server> logger,
-        IStreamFactory streamFactory
+        IStreamFactory streamFactory,
+        Func<Stream, SimpleBufferedStream, ChannelWriter<PendingCommand>, SessionContext> sessionContextFactory
         )
     {
         this.server = listener;
@@ -30,6 +32,7 @@ class Server
         this.commandChannel = commandChannel;
         this.logger = logger;
         this.streamFactory = streamFactory;
+        this.sessionContextFactory = sessionContextFactory;
     }
 
     private async Task HandleBadClientMessage(TcpClient client, Stream stream, Exception exception)
@@ -77,7 +80,7 @@ class Server
         {
             Stream rawStream = streamFactory.CreateStream(client.GetStream());
             SimpleBufferedStream stream = new(rawStream, Configuration.RespReaderBufferedStreamSize);
-            SessionContext session = new(rawStream, stream, commandChannel);
+            SessionContext session = sessionContextFactory(rawStream, stream, commandChannel);
 
             while (true)
             {   
@@ -119,6 +122,10 @@ class Server
                     {
                         logger.LogInformation("Queueing Command");
                         session.AddCommandToTransaction(pendingCommand);
+
+                        ArrayBufferWriter<byte> writer = new();
+                        RespWriter.WriteSimpleString("QUEUED", session.Encoding, writer);
+                        await session.RawStream.WriteAsync(writer.WrittenSpan.ToArray());
                     }
                     else
                     {

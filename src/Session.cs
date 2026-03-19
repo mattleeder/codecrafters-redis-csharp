@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 using System.Threading.Channels;
 
 namespace RedisClone;
@@ -13,13 +14,20 @@ class SessionContext
     public Stream RawStream { get; set; }
     public SimpleBufferedStream BufferedStream { get; set; }
     public ChannelWriter<PendingCommand> CommandChannel { get; set; }
+    public Encoding Encoding { get; }
     private readonly Queue<PendingCommand> transactionCommands;
 
-    public SessionContext(Stream rawStream, SimpleBufferedStream bufferedStream, ChannelWriter<PendingCommand> channelWriter)
+    public static Func<Stream, SimpleBufferedStream, ChannelWriter<PendingCommand>, SessionContext> Factory(Encoding encoding)
+    {
+        return (stream, bufferedStream, writer) => new SessionContext(stream, bufferedStream, writer, encoding);
+    }
+
+    public SessionContext(Stream rawStream, SimpleBufferedStream bufferedStream, ChannelWriter<PendingCommand> channelWriter, Encoding encoding)
     {
         RawStream = rawStream;
         BufferedStream = bufferedStream;
         CommandChannel = channelWriter;
+        Encoding = encoding;
         transactionCommands = new();
     }
     

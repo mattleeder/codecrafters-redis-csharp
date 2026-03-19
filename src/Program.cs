@@ -39,6 +39,7 @@ class Program
         RespReader respReader = new(encoding);
         RedisDatabase database = new();
         RedisContext context = new(database, encoding);
+        Func<Stream, SimpleBufferedStream, ChannelWriter<PendingCommand>, SessionContext> sessionContextFactory = SessionContext.Factory(encoding);
         
         UnboundedChannelOptions channelOptions = new()
         {
@@ -63,7 +64,7 @@ class Program
         _ = executorTask.ContinueWith((antecedent) => executorLogger.LogCritical("Executor crashed: {Exception}", antecedent.Exception),
             TaskContinuationOptions.OnlyOnFaulted);
 
-        Server server = new(listener, encoding, respReader, channel.Writer, serverLogger, streamFactory);
+        Server server = new(listener, encoding, respReader, channel.Writer, serverLogger, streamFactory, sessionContextFactory);
         try
         {
             await server.Run(cts.Token);
