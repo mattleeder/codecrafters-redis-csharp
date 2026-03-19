@@ -53,6 +53,39 @@ class Server
         client.Close();
     }
 
+    private async Task HandleSessionCommand(ISessionCommand sessionCommand, SessionContext session)
+    {
+        ArrayBufferWriter<byte> writer = new();
+        await sessionCommand.ExecuteOnSession(session, writer);
+        byte[] serverMessage = writer.WrittenSpan.ToArray();
+        await session.RawStream.WriteAsync(serverMessage);
+
+        logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
+    }
+    private async Task HandleTransactionCommand(PendingCommand pendingCommand, SessionContext session)
+    {
+        ArrayBufferWriter<byte> writer = new();
+        if (pendingCommand.Command is IBlockingCommand blockingCommand)
+        {
+            // Blocking commands will hang, dont allow them
+            RespWriter.WriteSimpleError("ERR Cannot use blocking commands in a transaction", session.Encoding, writer);
+        } else
+        {
+            session.AddCommandToTransaction(pendingCommand);
+            RespWriter.WriteSimpleString("QUEUED", session.Encoding, writer);
+        }
+        await session.RawStream.WriteAsync(writer.WrittenSpan.ToArray());
+        logger.LogInformation("Queueing command");
+    }
+    private async Task HandleCommand(PendingCommand pendingCommand, SessionContext session)
+    {
+        await session.CommandChannel.WriteAsync(pendingCommand);
+        byte[] serverMessage = await pendingCommand.Tcs.Task;
+        await session.RawStream.WriteAsync(serverMessage);
+
+        logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
+    }
+
     public async Task Run(CancellationToken cancellationToken = default)
     {
         server.Start();
@@ -86,11 +119,9 @@ class Server
             {   
                 try
                 {
-                    if (Configuration.Debug )
+                    if (session.RawStream is IDebugStream debugStream)
                     {
-#pragma warning disable CS0162 // Unreachable code detected
-                        ((DebugNetworkStream)session.RawStream).PrintNewCapturedBytes();
-#pragma warning restore CS0162 // Unreachable code detected
+                        debugStream.PrintNewCapturedBytes();
                     }
 
                     RespValue? value = await respReader.ReadValue(session.BufferedStream);
@@ -102,40 +133,21 @@ class Server
                     }
 
                     ICommand command = CommandParser.Parse(value);
-
                     TaskCompletionSource<byte[]> tcs = new();
                     PendingCommand pendingCommand = new(command, tcs);
 
+                    // @TODO: cleanup
                     if (pendingCommand.Command is ISessionCommand sessionCommand)
                     {
-                        logger.LogInformation("Found session command");
-                        await sessionCommand.EditSession(session);
-
-                        await session.CommandChannel.WriteAsync(pendingCommand);
-
-                        byte[] serverMessage = await pendingCommand.Tcs.Task;
-                        await session.RawStream.WriteAsync(serverMessage);
-
-                        logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
+                        await HandleSessionCommand(sessionCommand, session);
                     }
                     else if (session.IsTransactionActive)
                     {
-                        logger.LogInformation("Queueing Command");
-                        session.AddCommandToTransaction(pendingCommand);
-
-                        ArrayBufferWriter<byte> writer = new();
-                        RespWriter.WriteSimpleString("QUEUED", session.Encoding, writer);
-                        await session.RawStream.WriteAsync(writer.WrittenSpan.ToArray());
+                        await HandleTransactionCommand(pendingCommand, session);
                     }
                     else
                     {
-                        logger.LogInformation("Executing Command");
-                        await session.CommandChannel.WriteAsync(pendingCommand);
-
-                        byte[] serverMessage = await pendingCommand.Tcs.Task;
-                        await session.RawStream.WriteAsync(serverMessage);
-
-                        logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
+                        await HandleCommand(pendingCommand, session);
                     }
 
                 }
@@ -159,13 +171,12 @@ class Server
                     await HandleServerError(client, session.RawStream, exception);
                     break;
                 }
-                // catch (SessionException exception)
-                // {
-                //     // @TODO: do not hard code Encoding.UTF8
-                //     ArrayBufferWriter<byte> writer = new();
-                //     RespWriter.WriteSimpleError(exception.Message, Encoding.UTF8, writer);
-                //     await session.RawStream.WriteAsync(writer.WrittenSpan.ToArray());
-                // }
+                catch (SessionException exception)
+                {
+                    ArrayBufferWriter<byte> writer = new();
+                    RespWriter.WriteSimpleError(exception.Message, session.Encoding, writer);
+                    await session.RawStream.WriteAsync(writer.WrittenSpan.ToArray());
+                }
                 catch (Exception exception)
                 {
                     logger.LogCritical("Handling unspecified exception");

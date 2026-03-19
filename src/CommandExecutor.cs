@@ -91,6 +91,10 @@ static class CommandExecutor
 
     private static void Execute(PendingCommand pendingCommand, RedisContext context)
     {
+        if (pendingCommand.Command is ISessionCommand sessionCommand)
+        {
+            throw new InvalidOperationException($"{sessionCommand.GetType().Name} is a session command and must not be dispatched to the executor");
+        }
         ArrayBufferWriter<byte> writer = new();
         pendingCommand.Command.Execute(context, writer);
         pendingCommand.Tcs.TrySetResult(writer.WrittenSpan.ToArray());

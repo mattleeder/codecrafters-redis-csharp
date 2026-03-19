@@ -8,6 +8,11 @@ interface IStreamFactory
     Stream CreateStream(NetworkStream stream);
 }
 
+interface IDebugStream
+{
+    void PrintNewCapturedBytes();
+}
+
 class DebugStreamFactory : IStreamFactory
 {
     private readonly ILogger<DebugNetworkStream> logger;
@@ -28,7 +33,7 @@ class PassthroughStreamFactory : IStreamFactory
     public Stream CreateStream(NetworkStream stream) => stream;
 }
 
-public class DebugNetworkStream : Stream
+public class DebugNetworkStream : Stream, IDebugStream
 {
     private readonly ILogger<DebugNetworkStream> logger;
     private readonly NetworkStream networkStream;

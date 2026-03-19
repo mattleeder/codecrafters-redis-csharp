@@ -2,14 +2,16 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading.Channels;
+using System.CommandLine;
+using System.CommandLine.Parsing;
 
 using Microsoft.Extensions.Logging;
 
 namespace RedisClone;
 
-public static class Configuration
+public class Configuration
 {
-    public const int Port = 6379;
+    public int Port = 6379;
     public const bool Debug = false;
     public const int DebugNetworkStreamBufferSize = 1024;
     public const int RespReaderBufferedStreamSize = 8192;
@@ -18,9 +20,31 @@ public static class Configuration
 }
 class Program
 {
-    static async Task Main()
+    static async Task<int> Main(string[] args)
     {
         // BenchmarkRunner.Run<DatabaseBenchmark>();
+        Configuration configuration = new();
+
+        Option<int?> port = new("--port")
+        {
+            Description = "The port to use for the endpoint. Defaults to 6379",
+        };
+
+        RootCommand rootCommand = new("Redis clone");
+        rootCommand.Options.Add(port);
+
+        ParseResult parseResult = rootCommand.Parse(args);
+
+        foreach (ParseError parseError in parseResult.Errors)
+        {
+            Console.Error.WriteLine(parseError.Message);
+            return 1;
+        }
+
+        if (parseResult.GetValue(port) is int parsedPort)
+        {
+            configuration.Port = parsedPort;
+        }
 
         using ILoggerFactory loggerFactory = LoggerFactory.Create(builder => 
             builder.AddConsole()
@@ -34,7 +58,8 @@ class Program
             ? new DebugStreamFactory(loggerFactory.CreateLogger<DebugNetworkStream>())
             : new PassthroughStreamFactory();
 
-        TcpListener listener = new(IPAddress.Any, Configuration.Port);
+
+        TcpListener listener = new(IPAddress.Any, configuration.Port);
         UTF8Encoding encoding = new(false);
         RespReader respReader = new(encoding);
         RedisDatabase database = new();
@@ -75,5 +100,6 @@ class Program
         }
 
         await executorTask;
+        return 0;
     }
 }

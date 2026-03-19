@@ -22,7 +22,10 @@ interface IWakesBlockedCommands : ICommand
 
 interface ISessionCommand : ICommand
 {
-    ValueTask EditSession(SessionContext session);
+    // Session Commands are never sent to the command executor and will throw an exception if they are
+    // they may however dispatch commands to the executor see ExecCommand
+    // Execute should be implemented as a no-op as the command executor will throw if it sees one.
+    ValueTask ExecuteOnSession(SessionContext session, ArrayBufferWriter<byte> writer);
 }
 
 static class CommandRegistry
@@ -930,98 +933,75 @@ class IncrCommand : ICommand
     }
 }
 
-// @TODO: shouldnt use command queue to write messages
 class MultiCommand : ISessionCommand
 {
-    public MultiCommand()
-    {
-        
-    }
+    public MultiCommand() { }
 
-    public ValueTask EditSession(SessionContext session)
+    public ValueTask ExecuteOnSession(SessionContext session, ArrayBufferWriter<byte> writer)
     {
-        session.IsTransactionActive = true;
+        if (!session.StartTransaction())
+        {
+            RespWriter.WriteSimpleError("ERR MULTI calls cannot be nested", session.Encoding, writer);
+            return new();
+        }
+
+        RespWriter.WriteSimpleString("OK", session.Encoding, writer);
         return new();
     }
 
-    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
-    {
-        RespWriter.WriteSimpleString("OK", context.Encoding, writer);
-    }
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer) {}
 }
 
 class ExecCommand : ISessionCommand
 {
-    private bool isTransactionActive;
-    public ExecCommand()
-    {
-        isTransactionActive = false;
-    }
+    public ExecCommand() { }
 
-    public async ValueTask EditSession(SessionContext session)
+    public async ValueTask ExecuteOnSession(SessionContext session, ArrayBufferWriter<byte> writer)
     {
-        isTransactionActive = session.IsTransactionActive;
-        if (!isTransactionActive)
+        if (!session.IsTransactionActive)
         {
+            RespWriter.WriteSimpleError("ERR EXEC without MULTI", session.Encoding, writer);
             return;
         }
 
-        ArrayBufferWriter<byte> writer = new();
-        RespWriter.WriteArrayHeader(session.TransactionQueueCount(), session.Encoding, writer);
-        while (session.GetNextTransactionCommand(out PendingCommand? command))
+        try
         {
-            await session.CommandChannel.WriteAsync(command);
-            byte[] serverMessage = await command.Tcs.Task;
-            writer.Write(serverMessage);
+            RespWriter.WriteArrayHeader(session.TransactionQueueCount(), session.Encoding, writer);
+            while (session.GetNextTransactionCommand(out PendingCommand? command))
+            {
+                await session.CommandChannel.WriteAsync(command);
+                byte[] result = await command.Tcs.Task;
+                writer.Write(result);
+            }
         }
-
-        await session.RawStream.WriteAsync(writer.WrittenSpan.ToArray());
-        session.IsTransactionActive = false;
-
+        finally
+        {
+            session.EndTransaction();
+        }
         return;
     }
 
-    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
-    {
-        if (!isTransactionActive)
-        {
-            RespWriter.WriteSimpleError("ERR EXEC without MULTI", context.Encoding, writer);
-            return;
-        }
-    }
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer) {}
 }
 
 class DiscardCommand : ISessionCommand
 {
-    private bool isTransactionActive;
-    public DiscardCommand()
-    {
-        isTransactionActive = false;
-    }
+    public DiscardCommand() { }
 
-    public ValueTask EditSession(SessionContext session)
+    public ValueTask ExecuteOnSession(SessionContext session, ArrayBufferWriter<byte> writer)
     {
-        isTransactionActive = session.IsTransactionActive;
-        if (!isTransactionActive)
+        if (!session.EndTransaction())
         {
+            RespWriter.WriteSimpleError("ERR DISCARD without MULTI", session.Encoding, writer);
             return new();
         }
 
         session.ClearTransactionQueue();
-        session.IsTransactionActive = false;
-
+        RespWriter.WriteSimpleString("OK", session.Encoding, writer);
         return new();
     }
 
-    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
-    {
-        if (!isTransactionActive)
-        {
-            RespWriter.WriteSimpleError("ERR DISCARD without MULTI", context.Encoding, writer);
-            return;
-        }
-        RespWriter.WriteSimpleString("OK", context.Encoding, writer);
-    }
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer) {}
 }
 
 class CommandParserException : Exception

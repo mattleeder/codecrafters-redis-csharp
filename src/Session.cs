@@ -10,11 +10,12 @@ class SessionException : Exception
 }
 class SessionContext
 {
-    public bool IsTransactionActive { get; set; }
-    public Stream RawStream { get; set; }
-    public SimpleBufferedStream BufferedStream { get; set; }
-    public ChannelWriter<PendingCommand> CommandChannel { get; set; }
+    public Stream RawStream { get; }
+    public SimpleBufferedStream BufferedStream { get; }
+    public ChannelWriter<PendingCommand> CommandChannel { get; }
     public Encoding Encoding { get; }
+    public bool IsTransactionActive => isTransactionActive;
+    private bool isTransactionActive = false;
     private readonly Queue<PendingCommand> transactionCommands;
 
     public static Func<Stream, SimpleBufferedStream, ChannelWriter<PendingCommand>, SessionContext> Factory(Encoding encoding)
@@ -54,5 +55,27 @@ class SessionContext
     public void ClearTransactionQueue()
     {
         transactionCommands.Clear();
+    }
+
+    public bool StartTransaction()
+    {
+        if (isTransactionActive)
+        {
+            return false;
+        }
+
+        isTransactionActive = true;
+        return true;
+    }
+
+    public bool EndTransaction()
+    {
+        if (!isTransactionActive)
+        {
+            return false;
+        }
+
+        isTransactionActive = false;
+        return true;
     }
 }
