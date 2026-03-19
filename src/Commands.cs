@@ -160,7 +160,7 @@ static class CommandRegistry
             0,
             0,
             null,
-            args => new MultiCommand(args)
+            _ => new MultiCommand()
         )},
 
         {"EXEC", new (
@@ -168,7 +168,15 @@ static class CommandRegistry
             0,
             0,
             null,
-            args => new ExecCommand(args)
+            _ => new ExecCommand()
+        )},
+
+        {"DISCARD", new (
+            "DISCARD",
+            0,
+            0,
+            null,
+            _ => new DiscardCommand()
         )}
     };
 
@@ -924,7 +932,7 @@ class IncrCommand : ICommand
 
 class MultiCommand : ISessionCommand
 {
-    public MultiCommand(string[] args)
+    public MultiCommand()
     {
         
     }
@@ -944,7 +952,7 @@ class MultiCommand : ISessionCommand
 class ExecCommand : ISessionCommand
 {
     private bool isTransactionActive;
-    public ExecCommand(string[] args)
+    public ExecCommand()
     {
         isTransactionActive = false;
     }
@@ -979,8 +987,39 @@ class ExecCommand : ISessionCommand
             RespWriter.WriteSimpleError("ERR EXEC without MULTI", context.Encoding, writer);
             return;
         }
+    }
+}
 
-        // RespWriter.WriteArrayHeader(0, context.Encoding, writer);
+class DiscardCommand : ISessionCommand
+{
+    private bool isTransactionActive;
+    public DiscardCommand()
+    {
+        isTransactionActive = false;
+    }
+
+    public ValueTask EditSession(SessionContext session)
+    {
+        isTransactionActive = session.IsTransactionActive;
+        if (!isTransactionActive)
+        {
+            return new();
+        }
+
+        session.ClearTransactionQueue();
+        session.IsTransactionActive = false;
+
+        return new();
+    }
+
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer)
+    {
+        if (!isTransactionActive)
+        {
+            RespWriter.WriteSimpleError("ERR DISCARD without MULTI", context.Encoding, writer);
+            return;
+        }
+        RespWriter.WriteSimpleString("OK", context.Encoding, writer);
     }
 }
 

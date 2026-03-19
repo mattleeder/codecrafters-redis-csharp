@@ -50,4 +50,9 @@ class SessionContext
     {
         return transactionCommands.Count;
     }
+
+    public void ClearTransactionQueue()
+    {
+        transactionCommands.Clear();
+    }
 }
