@@ -994,6 +994,7 @@ class ExecCommand : ISessionCommand
             RespWriter.WriteArrayHeader(session.TransactionQueueCount(), session.Encoding, writer);
             while (session.GetNextTransactionCommand(out PendingCommand? command))
             {
+                // @TODO: should dispatch all commands then wait for them to finish
                 await session.CommandChannel.WriteAsync(command);
                 byte[] result = await command.Tcs.Task;
                 writer.Write(result);

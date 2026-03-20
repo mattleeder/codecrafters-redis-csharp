@@ -133,8 +133,13 @@ class Program
             ? new DebugStreamFactory(loggerFactory.CreateLogger<DebugNetworkStream>())
             : new PassthroughStreamFactory();
 
+        switch (serverConfiguration.Role)
+        {
+            
+        }
 
-        TcpListener listener = new(IPAddress.Any, configuration.serverConfiguration.Port);
+
+
         UTF8Encoding encoding = new(false);
         RespReader respReader = new(encoding);
         RedisDatabase database = new();
@@ -148,15 +153,39 @@ class Program
 
         Channel<PendingCommand> channel = Channel.CreateUnbounded<PendingCommand>(channelOptions);
 
+        TcpClient? replicaClient = null;
+        TcpListener? primaryListener = null;
         CancellationTokenSource cts = new();
-        Console.CancelKeyPress += (_, e) =>
+        if (serverConfiguration.Role == ServerRole.Replica)
         {
-            programLogger.LogInformation("Ctrl-C received, shutting down...");
-            e.Cancel = true;
-            cts.Cancel();
-            channel.Writer.Complete();
-            listener.Stop();
-        };
+            if (serverConfiguration.PrimaryEndPoint == null)
+            {
+                throw new NullReferenceException("Primary End Point should not be null");
+            }
+            replicaClient = new(serverConfiguration.PrimaryEndPoint!);
+            Console.CancelKeyPress += (_, e) =>
+            {
+                programLogger.LogInformation("Ctrl-C received, shutting down...");
+                e.Cancel = true;
+                cts.Cancel();
+                channel.Writer.Complete();
+                replicaClient.Close();
+            };
+        }
+        else
+        {
+            primaryListener = new(IPAddress.Any, configuration.serverConfiguration.Port);
+            Console.CancelKeyPress += (_, e) =>
+            {
+                programLogger.LogInformation("Ctrl-C received, shutting down...");
+                e.Cancel = true;
+                cts.Cancel();
+                channel.Writer.Complete();
+                primaryListener.Stop();
+            };
+        }
+
+
 
         Task executorTask = Task.Run(() => CommandExecutor.RunLoop(context, channel.Reader, executorLogger));
 
@@ -164,15 +193,39 @@ class Program
         _ = executorTask.ContinueWith((antecedent) => executorLogger.LogCritical("Executor crashed: {Exception}", antecedent.Exception),
             TaskContinuationOptions.OnlyOnFaulted);
 
-        Server server = new(
-            listener,
-            encoding, 
-            respReader, 
-            channel.Writer, 
-            serverLogger, 
-            streamFactory, 
+        ServerDependencies sharedDependencies = new(
+            encoding,
+            respReader,
+            channel.Writer,
+            serverLogger,
+            streamFactory,
             configuration.serverConfiguration,
-            sessionContextFactory);
+            sessionContextFactory
+        );
+
+        ServerDependencies serverDependencies;
+        switch (configuration.serverConfiguration.Role)
+        {
+            case ServerRole.Primary:
+                if (primaryListener == null)
+                {
+                    throw new NullReferenceException("primaryListener should not be null");
+                }
+                serverDependencies = PrimaryServerDependencies.FromServerDependencies(primaryListener, sharedDependencies);
+                break;
+            case ServerRole.Replica:
+                if (replicaClient == null)
+                {
+                    throw new NullReferenceException("replicaClient should not be null");
+                }
+                serverDependencies = ReplicaServerDependencies.FromServerDependencies(replicaClient, sharedDependencies);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException();
+        }
+
+        Server server = ServerFactory.Create(serverDependencies);
+
         try
         {
             await server.Run(cts.Token);
