@@ -11,6 +11,7 @@ namespace RedisClone;
 
 public class Configuration
 {
+    public const int Port = 6379;
     public const bool Debug = false;
     public const int DebugNetworkStreamBufferSize = 1024;
     public const int RespReaderBufferedStreamSize = 8192;
@@ -18,11 +19,25 @@ public class Configuration
     public const int ClearTimerResolutionMs = 50;
     public ServerConfiguration serverConfiguration;
 }
-
+public enum ServerRole
+{
+    Primary,
+    Replica
+}
 public class ServerConfiguration
 {
-    public int Port = 6379;
-    public string Role = "master";
+    public int Port { get; set; } = Configuration.Port;
+    public ServerRole Role { get; set; } = ServerRole.Primary;
+    public IPEndPoint? PrimaryEndPoint { get; set; }
+
+    public string RoleString() {
+        return Role switch
+            {
+                ServerRole.Primary => "master", // codecrafters expects master/slave @TODO: change when possible
+                ServerRole.Replica => "slave",
+                _ => throw new ArgumentOutOfRangeException()
+            };
+    }
 }
 class Program
 {
@@ -37,10 +52,19 @@ class Program
         Option<int?> port = new("--port")
         {
             Description = "The port to use for the endpoint. Defaults to 6379",
+            Arity = ArgumentArity.ExactlyOne
+        };
+
+        Option<string> replicaOf = new("--replicaof")
+        {
+            Description = "The host and port of the primary server to replicate.",
+            HelpName = "<PRIMARY_HOST> <PRIMARY_PORT>",
+            Arity = ArgumentArity.ExactlyOne
         };
 
         RootCommand rootCommand = new("Redis clone");
         rootCommand.Options.Add(port);
+        rootCommand.Options.Add(replicaOf);
 
         ParseResult parseResult = rootCommand.Parse(args);
 
@@ -53,6 +77,29 @@ class Program
         if (parseResult.GetValue(port) is int parsedPort)
         {
             serverConfiguration.Port = parsedPort;
+        }
+
+        if (parseResult.GetValue(replicaOf) is string parsedReplicaOf)
+        {
+            string[] splitReplicaOf = parsedReplicaOf.Split(' ');
+            string host = splitReplicaOf[0];
+            if (!int.TryParse(splitReplicaOf[1], out parsedPort))
+            {
+                Console.Error.WriteLine("Invalid port for --replicaof");
+                return 1;
+            }
+
+            IPAddress[] addresses = Dns.GetHostAddresses(host);
+            if (addresses.Length == 0)
+            {
+                Console.Error.WriteLine($"Could not resolve host: {host}");
+                return 1;
+            }
+
+            Console.WriteLine("Setting role to replica");
+            IPEndPoint endPoint = new(addresses[0], parsedPort);
+            serverConfiguration.Role = ServerRole.Replica;
+            serverConfiguration.PrimaryEndPoint = endPoint;
         }
 
         using ILoggerFactory loggerFactory = LoggerFactory.Create(builder => 
