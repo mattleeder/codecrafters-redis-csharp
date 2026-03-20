@@ -1025,7 +1025,8 @@ class InfoCommand : ISessionCommand
         switch (infoKey.ToLowerInvariant())
         {
             case "replication":
-                RespWriter.WriteBulkString($"role:{session.ServerConfiguration.RoleString()}", session.Encoding, writer);
+                RespWriter.WriteBulkString($"role:{session.ServerConfiguration.RoleString()}\nmaster_replid:{session.ServerConfiguration.ReplicationId}\nmaster_repl_offset:{session.ServerConfiguration.ReplicationOffset}", session.Encoding, writer);
+
                 break;
             default:
                 throw new CommandParserException($"Could not understand INFO '{infoKey}'");

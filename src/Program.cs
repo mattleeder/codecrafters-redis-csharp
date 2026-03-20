@@ -29,6 +29,8 @@ public class ServerConfiguration
     public int Port { get; set; } = Configuration.Port;
     public ServerRole Role { get; set; } = ServerRole.Primary;
     public IPEndPoint? PrimaryEndPoint { get; set; }
+    public string? ReplicationId { get; set; }
+    public long ReplicationOffset = 0;
 
     public string RoleString() {
         return Role switch
@@ -41,6 +43,19 @@ public class ServerConfiguration
 }
 class Program
 {
+    public static string GenerateRandomString(int length)
+    {
+        const string chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        var random = new Random();
+        var result = new char[length];
+
+        for (int i = 0; i < length; i++)
+        {
+            result[i] = chars[random.Next(chars.Length)];
+        }
+
+        return new string(result);
+    }
     static async Task<int> Main(string[] args)
     {
         // BenchmarkRunner.Run<DatabaseBenchmark>();
@@ -100,6 +115,9 @@ class Program
             IPEndPoint endPoint = new(addresses[0], parsedPort);
             serverConfiguration.Role = ServerRole.Replica;
             serverConfiguration.PrimaryEndPoint = endPoint;
+        } else
+        {
+            serverConfiguration.ReplicationId = GenerateRandomString(40);
         }
 
         using ILoggerFactory loggerFactory = LoggerFactory.Create(builder => 
