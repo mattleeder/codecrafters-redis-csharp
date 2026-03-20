@@ -68,7 +68,7 @@ class Server
     private async Task HandleTransactionCommand(PendingCommand pendingCommand, SessionContext session)
     {
         ArrayBufferWriter<byte> writer = new();
-        if (pendingCommand.Command is IBlockingCommand blockingCommand)
+        if (pendingCommand.Command is IBlockingCommand)
         {
             // Blocking commands will hang, dont allow them
             RespWriter.WriteSimpleError("ERR Cannot use blocking commands in a transaction", session.Encoding, writer);
@@ -89,10 +89,37 @@ class Server
         logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
     }
 
+    private async Task PerformReplicationHandshake()
+    {
+        logger.LogInformation("Performing replication handshake...");
+
+        TcpClient client = new();
+        client.Connect(serverConfiguration.PrimaryEndPoint!);
+        NetworkStream stream = client.GetStream();
+
+        byte[] buffer = new byte[Configuration.ReplicationHandshakeBufferSize];
+        ArrayBufferWriter<byte> writer = new();
+
+        // Send PING
+        RespWriter.WriteArrayHeader(1, encoding, writer);
+        RespWriter.WriteBulkString("PING", encoding, writer);
+        await stream.WriteAsync(writer.WrittenSpan.ToArray());
+        
+        int receivedBytes = await stream.ReadAsync(buffer);
+        string receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
+
+        logger.LogInformation("Replication handshake: Sent PING received {message}", receivedMessage);
+    }
+
     public async Task Run(CancellationToken cancellationToken = default)
     {
         server.Start();
         logger.LogInformation("Server started on port {Endpoint}...", server.LocalEndpoint);
+
+        if (serverConfiguration.Role == ServerRole.Replica)
+        {
+            await PerformReplicationHandshake();
+        }
 
         while (true)
         {

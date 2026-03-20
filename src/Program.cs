@@ -14,6 +14,7 @@ public class Configuration
     public const int Port = 6379;
     public const bool Debug = false;
     public const int DebugNetworkStreamBufferSize = 1024;
+    public const int ReplicationHandshakeBufferSize = 1024;
     public const int RespReaderBufferedStreamSize = 8192;
     public const int MaxCommandArgs = 1024;
     public const int ClearTimerResolutionMs = 50;

@@ -34,8 +34,10 @@ class SimpleBufferedStream
         return byteCount;
     }
 
-    public async Task<bool> ReadUntilCRLF(IBufferWriter<byte> writer)
+    public async Task<bool> ReadUntilCRLFStrict(IBufferWriter<byte> writer)
     {
+        // Cannot contain \n or \r by themselves
+        // Used for Simple Strings as they cant contain \n or \r
         // Return true on successful read, false otherwise
         int startPosition = readHead;
         int currentByte;
@@ -100,6 +102,23 @@ class SimpleBufferedStream
         }
 
         return true;
+    }
+
+    public async Task<int> PeekByteAsync()
+    {
+        // Should not be called concurrently
+        // Should only be used with a single reader
+        if (readHead >= byteCount)
+        {
+            await FillBuffer();
+            // End of stream
+            if (byteCount == 0)
+            {
+                return -1; 
+            }
+        }
+
+        return activeBuffer[readHead];
     }
 
     public async Task<int> ReadByteAsync()

@@ -127,12 +127,14 @@ class RespReader
         encoding = textEncoding;
     }
 
-    static private async Task ReadUntilCRLF(SimpleBufferedStream stream, IBufferWriter<byte> writer)
+    static private async Task ReadUntilCRLFStrict(SimpleBufferedStream stream, IBufferWriter<byte> writer)
     {
-        bool readSuccess = await stream.ReadUntilCRLF(writer);
+        // Do not allow \r or \n by themselves
+        bool readSuccess = await stream.ReadUntilCRLFStrict(writer);
+
         if (!readSuccess)
         {
-            throw new RespReaderException("Could not find CRLF terminator");
+            throw new RespReaderException("Could not find CRLF terminator or contained standalone CR or LF");
         }
     }
 
@@ -144,28 +146,28 @@ class RespReader
             throw new RespReaderException($"Failed to read {numBytes} from stream");
         }
     }
-
-    private async Task<string> ReadStringUntilCRLF(SimpleBufferedStream stream)
+    
+    private async Task<string> ReadStringUntilCRLFStrict(SimpleBufferedStream stream)
     {
         ArrayBufferWriter<byte> writer = new();
-        await ReadUntilCRLF(stream, writer);
+        await ReadUntilCRLFStrict(stream, writer);
         return encoding.GetString(writer.WrittenSpan);
     }
     private async Task<RespSimpleString> ReadSimpleString(SimpleBufferedStream stream)
     {
-        string value = await ReadStringUntilCRLF(stream);
+        string value = await ReadStringUntilCRLFStrict(stream);
         return new(value);
     }
 
     private async Task<RespSimpleError> ReadSimpleError(SimpleBufferedStream stream)
     {
-        string value = await ReadStringUntilCRLF(stream);
+        string value = await ReadStringUntilCRLFStrict(stream);
         return new(value);
     }
 
     private async Task<RespInteger> ReadInteger(SimpleBufferedStream stream)
     {
-        string numAsString = await ReadStringUntilCRLF(stream);
+        string numAsString = await ReadStringUntilCRLFStrict(stream);
         if (!long.TryParse(numAsString, out var value)) 
         {
             throw new RespReaderException($"Invalid integer: {numAsString}");
@@ -214,7 +216,7 @@ class RespReader
 
     private async Task<RespBoolean> ReadBoolean(SimpleBufferedStream stream)
     {
-        string booleanString = await ReadStringUntilCRLF(stream);
+        string booleanString = await ReadStringUntilCRLFStrict(stream);
         bool value;
         if (booleanString == "t")
         {
