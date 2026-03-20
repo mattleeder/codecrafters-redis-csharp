@@ -8,7 +8,7 @@ namespace RedisClone;
 
 class Server
 {
-    private readonly TcpListener server;
+    private readonly TcpListener listener;
     private readonly UTF8Encoding encoding;
     private readonly RespReader respReader;
     private readonly ChannelWriter<PendingCommand> commandChannel;
@@ -28,7 +28,7 @@ class Server
         SessionContextFactory sessionContextFactory
         )
     {
-        this.server = listener;
+        this.listener = listener;
         this.encoding = encoding;
         this.respReader = respReader;
         this.commandChannel = commandChannel;
@@ -152,8 +152,8 @@ class Server
 
     public async Task Run(CancellationToken cancellationToken = default)
     {
-        server.Start();
-        logger.LogInformation("Server started on port {Endpoint}...", server.LocalEndpoint);
+        listener.Start();
+        logger.LogInformation("Server started on port {Endpoint}...", listener.LocalEndpoint);
 
         if (serverConfiguration.Role == ServerRole.Replica)
         {
@@ -164,7 +164,7 @@ class Server
         {
             try
             {
-                TcpClient client = await server.AcceptTcpClientAsync(cancellationToken);
+                TcpClient client = await listener.AcceptTcpClientAsync(cancellationToken);
                 logger.LogInformation("Client connected {Endpoint}...", client.Client.RemoteEndPoint);
                 // CancellationToken.None ensures in-flight clients complete even after shutdown
                 _ = Task.Run(() => HandleClient(client), CancellationToken.None);

@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Text;
 
 namespace RedisClone;
 
@@ -1106,11 +1107,23 @@ class PSyncCommand : ISessionCommand
         }
     }
 
+    private void WriteRDB(ArrayBufferWriter<byte> writer)
+    {
+        ArrayBufferWriter<byte> rdbFile = new();
+        RDBWriter.WriteMagicString(rdbFile);
+        RDBWriter.WriteVersionNumber(rdbFile);
+        RDBWriter.WriteEOF(rdbFile);
+
+        writer.Write(Encoding.ASCII.GetBytes($"${rdbFile.WrittenSpan.Length}\r\n"));
+        writer.Write(rdbFile.WrittenSpan.ToArray());
+    }
+
     public ValueTask ExecuteOnSession(SessionContext session, ArrayBufferWriter<byte> writer)
     {
         if (replicationId == "?" && replicationOffset == -1)
         {
             RespWriter.WriteSimpleString($"FULLRESYNC {session.ServerConfiguration.ReplicationId} {0}", session.Encoding, writer);
+            WriteRDB(writer);
             return new();
         }
         return new();
