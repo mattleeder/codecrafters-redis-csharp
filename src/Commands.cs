@@ -180,6 +180,14 @@ static class CommandRegistry
             0,
             null,
             _ => new DiscardCommand()
+        )},
+
+        {"INFO", new (
+            "INFO",
+            1,
+            1,
+            null,
+            args => new InfoCommand(args)
         )}
     };
 
@@ -998,6 +1006,30 @@ class DiscardCommand : ISessionCommand
 
         session.ClearTransactionQueue();
         RespWriter.WriteSimpleString("OK", session.Encoding, writer);
+        return new();
+    }
+
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer) {}
+}
+
+class InfoCommand : ISessionCommand
+{
+    private readonly string infoKey;
+    public InfoCommand(string[] args)
+    {
+        infoKey = args[0];
+    }
+
+    public ValueTask ExecuteOnSession(SessionContext session, ArrayBufferWriter<byte> writer)
+    {
+        switch (infoKey.ToLowerInvariant())
+        {
+            case "replication":
+                RespWriter.WriteBulkString($"role:{session.ServerConfiguration.Role}", session.Encoding, writer);
+                break;
+            default:
+                throw new CommandParserException($"Could not understand INFO '{infoKey}'");
+        }
         return new();
     }
 

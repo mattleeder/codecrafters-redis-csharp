@@ -14,7 +14,8 @@ class Server
     private readonly ChannelWriter<PendingCommand> commandChannel;
     private readonly ILogger<Server> logger;
     private readonly IStreamFactory streamFactory;
-    private readonly Func<Stream, SimpleBufferedStream, ChannelWriter<PendingCommand>, SessionContext> sessionContextFactory;
+    private readonly ServerConfiguration serverConfiguration;
+    private readonly SessionContextFactory sessionContextFactory;
 
     public Server(
         TcpListener listener, 
@@ -23,7 +24,8 @@ class Server
         ChannelWriter<PendingCommand> commandChannel,
         ILogger<Server> logger,
         IStreamFactory streamFactory,
-        Func<Stream, SimpleBufferedStream, ChannelWriter<PendingCommand>, SessionContext> sessionContextFactory
+        ServerConfiguration serverConfiguration,
+        SessionContextFactory sessionContextFactory
         )
     {
         this.server = listener;
@@ -32,6 +34,7 @@ class Server
         this.commandChannel = commandChannel;
         this.logger = logger;
         this.streamFactory = streamFactory;
+        this.serverConfiguration = serverConfiguration;
         this.sessionContextFactory = sessionContextFactory;
     }
 
@@ -113,7 +116,7 @@ class Server
         {
             Stream rawStream = streamFactory.CreateStream(client.GetStream());
             SimpleBufferedStream stream = new(rawStream, Configuration.RespReaderBufferedStreamSize);
-            SessionContext session = sessionContextFactory(rawStream, stream, commandChannel);
+            SessionContext session = sessionContextFactory(rawStream, stream, commandChannel, serverConfiguration);
 
             while (true)
             {   
@@ -136,7 +139,6 @@ class Server
                     TaskCompletionSource<byte[]> tcs = new();
                     PendingCommand pendingCommand = new(command, tcs);
 
-                    // @TODO: cleanup
                     if (pendingCommand.Command is ISessionCommand sessionCommand)
                     {
                         await HandleSessionCommand(sessionCommand, session);

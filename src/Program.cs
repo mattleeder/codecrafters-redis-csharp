@@ -11,12 +11,18 @@ namespace RedisClone;
 
 public class Configuration
 {
-    public int Port = 6379;
     public const bool Debug = false;
     public const int DebugNetworkStreamBufferSize = 1024;
     public const int RespReaderBufferedStreamSize = 8192;
     public const int MaxCommandArgs = 1024;
     public const int ClearTimerResolutionMs = 50;
+    public ServerConfiguration serverConfiguration;
+}
+
+public class ServerConfiguration
+{
+    public int Port = 6379;
+    public string Role = "master";
 }
 class Program
 {
@@ -24,6 +30,9 @@ class Program
     {
         // BenchmarkRunner.Run<DatabaseBenchmark>();
         Configuration configuration = new();
+        ServerConfiguration serverConfiguration = new();
+
+        configuration.serverConfiguration = serverConfiguration;
 
         Option<int?> port = new("--port")
         {
@@ -43,7 +52,7 @@ class Program
 
         if (parseResult.GetValue(port) is int parsedPort)
         {
-            configuration.Port = parsedPort;
+            serverConfiguration.Port = parsedPort;
         }
 
         using ILoggerFactory loggerFactory = LoggerFactory.Create(builder => 
@@ -59,12 +68,12 @@ class Program
             : new PassthroughStreamFactory();
 
 
-        TcpListener listener = new(IPAddress.Any, configuration.Port);
+        TcpListener listener = new(IPAddress.Any, configuration.serverConfiguration.Port);
         UTF8Encoding encoding = new(false);
         RespReader respReader = new(encoding);
         RedisDatabase database = new();
         RedisContext context = new(database, encoding);
-        Func<Stream, SimpleBufferedStream, ChannelWriter<PendingCommand>, SessionContext> sessionContextFactory = SessionContext.Factory(encoding);
+        SessionContextFactory sessionContextFactory = SessionContext.Factory(encoding);
         
         UnboundedChannelOptions channelOptions = new()
         {
@@ -89,7 +98,15 @@ class Program
         _ = executorTask.ContinueWith((antecedent) => executorLogger.LogCritical("Executor crashed: {Exception}", antecedent.Exception),
             TaskContinuationOptions.OnlyOnFaulted);
 
-        Server server = new(listener, encoding, respReader, channel.Writer, serverLogger, streamFactory, sessionContextFactory);
+        Server server = new(
+            listener,
+            encoding, 
+            respReader, 
+            channel.Writer, 
+            serverLogger, 
+            streamFactory, 
+            configuration.serverConfiguration,
+            sessionContextFactory);
         try
         {
             await server.Run(cts.Token);

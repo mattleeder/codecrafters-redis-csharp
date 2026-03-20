@@ -4,6 +4,8 @@ using System.Threading.Channels;
 
 namespace RedisClone;
 
+delegate SessionContext SessionContextFactory(Stream stream, SimpleBufferedStream bufferedStream, ChannelWriter<PendingCommand> writer, ServerConfiguration configuration);
+
 class SessionException : Exception
 {
     public SessionException(string message) : base(message) {}
@@ -14,21 +16,28 @@ class SessionContext
     public SimpleBufferedStream BufferedStream { get; }
     public ChannelWriter<PendingCommand> CommandChannel { get; }
     public Encoding Encoding { get; }
+    public ServerConfiguration ServerConfiguration { get; }
     public bool IsTransactionActive => isTransactionActive;
     private bool isTransactionActive = false;
     private readonly Queue<PendingCommand> transactionCommands;
 
-    public static Func<Stream, SimpleBufferedStream, ChannelWriter<PendingCommand>, SessionContext> Factory(Encoding encoding)
+    public static SessionContextFactory Factory(Encoding encoding)
     {
-        return (stream, bufferedStream, writer) => new SessionContext(stream, bufferedStream, writer, encoding);
+        return (stream, bufferedStream, writer, serverConfiguration) => new SessionContext(stream, bufferedStream, writer, encoding, serverConfiguration);
     }
 
-    public SessionContext(Stream rawStream, SimpleBufferedStream bufferedStream, ChannelWriter<PendingCommand> channelWriter, Encoding encoding)
+    public SessionContext(
+        Stream rawStream, 
+        SimpleBufferedStream bufferedStream, 
+        ChannelWriter<PendingCommand> channelWriter, 
+        Encoding encoding,
+        ServerConfiguration serverConfiguration)
     {
         RawStream = rawStream;
         BufferedStream = bufferedStream;
         CommandChannel = channelWriter;
         Encoding = encoding;
+        ServerConfiguration = serverConfiguration;
         transactionCommands = new();
     }
     
