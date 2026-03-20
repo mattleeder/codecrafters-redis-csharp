@@ -190,12 +190,20 @@ static class CommandRegistry
             args => new InfoCommand(args)
         )},
 
+        {"REPLCONF", new (
+            "REPLCONF",
+            2,
+            2,
+            null,
+            args => new ReplconfCommand(args)
+        )},
+
         {"PSYNC", new (
             "PSYNC",
             2,
             2,
             null,
-            args => new InfoCommand(args)
+            args => new PSyncCommand(args)
         )}
     };
 
