@@ -1037,6 +1037,46 @@ class InfoCommand : ISessionCommand
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer) {}
 }
 
+class ReplconfCommand : ISessionCommand
+{
+    private readonly string command;
+    private readonly string commandArgs;
+    public ReplconfCommand(string[] args)
+    {
+        command = args[0];
+        commandArgs = args[1];
+    }
+
+    private async Task ListeningPort(SessionContext session, string port, ArrayBufferWriter<byte> writer)
+    {
+        RespWriter.WriteSimpleString("OK", session.Encoding, writer);
+    }
+
+    private async Task Capabilities(SessionContext session, string feature, ArrayBufferWriter<byte> writer)
+    {
+        RespWriter.WriteSimpleString("OK", session.Encoding, writer);
+    }
+
+    public async ValueTask ExecuteOnSession(SessionContext session, ArrayBufferWriter<byte> writer)
+    {
+        switch (command.ToLowerInvariant())
+        {
+            case "listening-port":
+                await ListeningPort(session, commandArgs, writer);
+                break;
+            case "capa":
+                await Capabilities(session, commandArgs, writer);
+                break;
+            default:
+                throw new CommandParserException($"REPLCONF could not understand command '{command}'");
+        }
+
+        return;
+    }
+
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer) {}
+}
+
 class CommandParserException : Exception
 {
     public CommandParserException(string message) : base(message) {}

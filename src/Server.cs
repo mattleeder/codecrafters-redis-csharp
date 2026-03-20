@@ -109,6 +109,32 @@ class Server
         string receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
 
         logger.LogInformation("Replication handshake: Sent PING received {message}", receivedMessage);
+
+        // Send REPLCONF listening-port
+        writer.Clear();
+        RespWriter.WriteArrayHeader(3, encoding, writer);
+        RespWriter.WriteBulkString("REPLCONF", encoding, writer);
+        RespWriter.WriteBulkString("listening-port", encoding, writer);
+        RespWriter.WriteBulkString(serverConfiguration.Port.ToString(), encoding, writer);
+        await stream.WriteAsync(writer.WrittenSpan.ToArray());
+
+        receivedBytes = await stream.ReadAsync(buffer);
+        receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
+
+        logger.LogInformation("Replication handshake: Sent REPLCONF listening-port {port} received {message}", serverConfiguration.Port, receivedMessage);
+
+        // Send REPLCONF capa psync2
+        writer.Clear();
+        RespWriter.WriteArrayHeader(3, encoding, writer);
+        RespWriter.WriteBulkString("REPLCONF", encoding, writer);
+        RespWriter.WriteBulkString("capa", encoding, writer);
+        RespWriter.WriteBulkString("psync2", encoding, writer);
+        await stream.WriteAsync(writer.WrittenSpan.ToArray());
+
+        receivedBytes = await stream.ReadAsync(buffer);
+        receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
+
+        logger.LogInformation("Replication handshake: Sent REPLCONF capa psync2 received {message}", receivedMessage);
     }
 
     public async Task Run(CancellationToken cancellationToken = default)
