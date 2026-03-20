@@ -188,6 +188,14 @@ static class CommandRegistry
             1,
             null,
             args => new InfoCommand(args)
+        )},
+
+        {"PSYNC", new (
+            "PSYNC",
+            2,
+            2,
+            null,
+            args => new InfoCommand(args)
         )}
     };
 
@@ -1072,6 +1080,32 @@ class ReplconfCommand : ISessionCommand
         }
 
         return;
+    }
+
+    public void Execute(RedisContext context, ArrayBufferWriter<byte> writer) {}
+}
+
+class PSyncCommand : ISessionCommand
+{
+    private readonly string replicationId;
+    private readonly long replicationOffset;
+    public PSyncCommand(string[] args)
+    {
+        replicationId = args[0];
+        
+        if (!long.TryParse(args[1], out replicationOffset)) {
+            throw new CommandParserException($"Could not parse {args[1]} as integer");
+        }
+    }
+
+    public ValueTask ExecuteOnSession(SessionContext session, ArrayBufferWriter<byte> writer)
+    {
+        if (replicationId == "?" && replicationOffset == -1)
+        {
+            RespWriter.WriteSimpleString($"FULLRESYNC {session.ServerConfiguration.ReplicationId} {0}", session.Encoding, writer);
+            return new();
+        }
+        return new();
     }
 
     public void Execute(RedisContext context, ArrayBufferWriter<byte> writer) {}

@@ -108,7 +108,7 @@ class Server
         int receivedBytes = await stream.ReadAsync(buffer);
         string receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
 
-        logger.LogInformation("Replication handshake: Sent PING received {message}", receivedMessage);
+        logger.LogInformation("Replication handshake: Sent PING received, '{message}'", receivedMessage);
 
         // Send REPLCONF listening-port
         writer.Clear();
@@ -121,7 +121,7 @@ class Server
         receivedBytes = await stream.ReadAsync(buffer);
         receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
 
-        logger.LogInformation("Replication handshake: Sent REPLCONF listening-port {port} received {message}", serverConfiguration.Port, receivedMessage);
+        logger.LogInformation("Replication handshake: Sent REPLCONF listening-port {port}, received '{message}'", serverConfiguration.Port, receivedMessage);
 
         // Send REPLCONF capa psync2
         writer.Clear();
@@ -134,7 +134,20 @@ class Server
         receivedBytes = await stream.ReadAsync(buffer);
         receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
 
-        logger.LogInformation("Replication handshake: Sent REPLCONF capa psync2 received {message}", receivedMessage);
+        logger.LogInformation("Replication handshake: Sent REPLCONF capa psync2, received '{message}'", receivedMessage);
+
+        // Send PSYNC ? -1
+        writer.Clear();
+        RespWriter.WriteArrayHeader(3, encoding, writer);
+        RespWriter.WriteBulkString("PSYNC", encoding, writer);
+        RespWriter.WriteBulkString("?", encoding, writer);
+        RespWriter.WriteBulkString("-1", encoding, writer);
+        await stream.WriteAsync(writer.WrittenSpan.ToArray());
+
+        receivedBytes = await stream.ReadAsync(buffer);
+        receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
+
+        logger.LogInformation("Replication handshake: Sent PSYNC ? -1, received '{message}'", receivedMessage);
     }
 
     public async Task Run(CancellationToken cancellationToken = default)
