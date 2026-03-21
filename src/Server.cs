@@ -118,13 +118,17 @@ abstract class Server
 
         logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
     }
-};
 
-class PrimaryServer : Server
-{
-    public PrimaryServer(ServerDependencies deps) : base(deps) { }
+    protected async Task HandleCommand(PendingCommand pendingCommand, SessionContext session)
+    {
+        await session.CommandChannel.WriteAsync(pendingCommand);
+        byte[] serverMessage = await pendingCommand.Tcs.Task;
+        await session.RawStream.WriteAsync(serverMessage);
 
-    private async Task HandleTransactionCommand(PendingCommand pendingCommand, SessionContext session)
+        logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
+    }
+
+    protected async Task HandleTransactionCommand(PendingCommand pendingCommand, SessionContext session)
     {
         ArrayBufferWriter<byte> writer = new();
         if (pendingCommand.Command is IBlockingCommand)
@@ -139,14 +143,11 @@ class PrimaryServer : Server
         await session.RawStream.WriteAsync(writer.WrittenSpan.ToArray());
         logger.LogInformation("Queueing command");
     }
-    private async Task HandleCommand(PendingCommand pendingCommand, SessionContext session)
-    {
-        await session.CommandChannel.WriteAsync(pendingCommand);
-        byte[] serverMessage = await pendingCommand.Tcs.Task;
-        await session.RawStream.WriteAsync(serverMessage);
+};
 
-        logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
-    }
+class PrimaryServer : Server
+{
+    public PrimaryServer(ServerDependencies deps) : base(deps) { }
 
     override public async Task Run(CancellationToken cancellationToken = default)
     {
@@ -281,10 +282,16 @@ class ReplicaServer : Server
         await ReplicationHandshake.PerformHandshake(primaryConnection.GetStream(), serverConfiguration, logger);
     }
 
-    private async Task HandleCommand(PendingCommand pendingCommand)
+    private async Task HandlePrimaryConnectionCommand(PendingCommand pendingCommand)
     {
         await commandChannel.WriteAsync(pendingCommand);
         byte[] serverMessage = await pendingCommand.Tcs.Task;
+        logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
+    }
+
+    private async Task HandleWriteCommand()
+    {
+        byte[] serverMessage = serverConfiguration.Encoding.GetBytes("Replica cannot process write commands");
         logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
     }
 
@@ -345,7 +352,7 @@ class ReplicaServer : Server
                     ICommand command = CommandParser.Parse(value);
                     TaskCompletionSource<byte[]> tcs = new();
                     PendingCommand pendingCommand = new(command, tcs, value);
-                    await HandleCommand(pendingCommand);
+                    await HandlePrimaryConnectionCommand(pendingCommand);
 
                 }
                 catch (IOException)
@@ -371,10 +378,11 @@ class ReplicaServer : Server
             SimpleBufferedStream stream = new(rawStream, Configuration.RespReaderBufferedStreamSize);
             SessionContext session = sessionContextFactory(
                 (IPEndPoint)client.Client.RemoteEndPoint!,
-                rawStream, 
+                rawStream,
                 stream, 
                 commandChannel, 
-                serverConfiguration);
+                serverConfiguration
+                );
 
             while (true)
             {   
@@ -397,17 +405,22 @@ class ReplicaServer : Server
                     TaskCompletionSource<byte[]> tcs = new();
                     PendingCommand pendingCommand = new(command, tcs, value);
 
-                    // Replica server should only handle session commands from external clients
+                    if (pendingCommand.Command is IWrites)
+                    {
+                        await HandleWriteCommand();
+                    }
+
                     if (pendingCommand.Command is ISessionCommand sessionCommand)
                     {
                         await HandleSessionCommand(sessionCommand, session);
-                    } else
+                    }
+                    else if (session.IsTransactionActive)
                     {
-                        ArrayBufferWriter<byte> writer = new();
-                        RespWriter.WriteSimpleError("Invalid command for replica server", encoding, writer);
-                        byte[] serverMessage = writer.WrittenSpan.ToArray();
-                        await session.RawStream.WriteAsync(serverMessage);
-                        logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
+                        await HandleTransactionCommand(pendingCommand, session);
+                    }
+                    else
+                    {
+                        await HandleCommand(pendingCommand, session);
                     }
 
                 }

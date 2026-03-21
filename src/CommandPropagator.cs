@@ -19,7 +19,9 @@ static class CommandPropagator
     private static readonly ChannelWriter<PendingCommand> channelWriter = channel.Writer;
     private static readonly ChannelReader<PendingCommand> channelReader = channel.Reader;
 
-    // @TODO: replicaEndPoints may need to be concurrent
+    // @TODO: What happens when a replica handshakes, then a propagation happens
+    // then the replica is added to propagation list
+    // Should handshakes go through the CommandExecutor?
     private static readonly ConcurrentDictionary<IPEndPoint, Stream> replicaConnections = new();
 
     private static byte[] SerialiseCommand(PendingCommand command)
