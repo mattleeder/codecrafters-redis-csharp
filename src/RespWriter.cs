@@ -141,4 +141,66 @@ static class RespWriter
         throw new NotImplementedException("RespWriter.WritePush is not implemented.");
     }
 
+    public static void WriteValue(RespValue value, Encoding encoding, ArrayBufferWriter<byte> writer)
+    {
+        switch (value)
+        {
+            case RespSimpleString respSimpleString:
+                WriteSimpleString(respSimpleString.Value, encoding, writer);
+                break;
+
+            case RespSimpleError respSimpleError:
+                WriteSimpleError(respSimpleError.Value, encoding, writer);
+                break;
+
+            case RespInteger respInteger:
+                WriteInteger(respInteger.Value, encoding, writer);
+                break;
+
+            case RespBulkString respBulkString:
+                WriteBulkString(respBulkString.Value, encoding, writer);
+                break;
+
+            case RespArray respArray:
+                if (respArray.Elements == null)
+                {
+                    WriteArrayHeader(-1, encoding, writer);
+                    break;
+                }
+                WriteArrayHeader(respArray.Elements.Count, encoding, writer);
+                foreach(RespValue element in respArray.Elements)
+                {
+                    WriteValue(element, encoding, writer);
+                }
+                break;
+
+            case RespNull:
+                WriteNull(encoding, writer);
+                break;
+
+            case RespBoolean respBoolean:
+                WriteBoolean(respBoolean.Value, encoding, writer);
+                break;
+
+            case RespDouble respDouble:
+                WriteDouble(respDouble.Value, encoding, writer);
+                break;
+
+            case RespBigNumber respBigNumber:
+                WriteBigNumber(respBigNumber.Value, encoding, writer);
+                break;
+
+            case RespBulkError respBulkError:
+                WriteBulkError(respBulkError.Value, encoding, writer);
+                break;
+
+            case RespVerbatimString respVerbatimString:
+                WriteVerbatimString(respVerbatimString.Value, respVerbatimString.Encoding, encoding, writer);
+                break;
+
+            default:
+                throw new ArgumentOutOfRangeException();
+        }
+    }
+
 }

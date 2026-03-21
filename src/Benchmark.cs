@@ -91,8 +91,8 @@ public class WriteBulkStringBenchmark
 [MemoryDiagnoser] // shows allocations
 public class DatabaseBenchmark
 {
-    private RedisDatabase newDatabase;
-    private OldRedisDatabase oldDatabase;
+    private RedisDatabase? newDatabase;
+    private OldRedisDatabase? oldDatabase;
 
     [IterationSetup]
     public void Setup()
@@ -108,10 +108,10 @@ public class DatabaseBenchmark
     }
 
     [Benchmark(Baseline = true)]
-    public void OldRPush() => oldDatabase.RPush("list_key2", new List<string> { "a", "b", "c" });
+    public void OldRPush() => oldDatabase!.RPush("list_key2", new List<string> { "a", "b", "c" });
 
     [Benchmark]
-    public void NewRPush() => newDatabase.RPush("list_key2", new List<string> { "a", "b", "c" });
+    public void NewRPush() => newDatabase!.RPush("list_key2", new List<string> { "a", "b", "c" });
 }
 
 class OldRedisDatabase

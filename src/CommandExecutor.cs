@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace RedisClone;
 
-record PendingCommand(ICommand Command, TaskCompletionSource<byte[]> Tcs);
+record PendingCommand(ICommand Command, TaskCompletionSource<byte[]> Tcs, RespValue RespCommand);
 record BlockedClient(PendingCommand PendingCommand, Task TimerTask);
 
 class CommandExecutorException : Exception
@@ -98,6 +98,12 @@ static class CommandExecutor
         ArrayBufferWriter<byte> writer = new();
         pendingCommand.Command.Execute(context, writer);
         pendingCommand.Tcs.TrySetResult(writer.WrittenSpan.ToArray());
+
+        // @TODO: propagate on success
+        if (pendingCommand.Command is IWrites)
+        {
+            CommandPropagator.QueueCommandForPropagation(pendingCommand);
+        }
     }
 
     private static void QueueBlockedCommand(PendingCommand pendingCommand)

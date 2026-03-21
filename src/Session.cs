@@ -1,10 +1,17 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Net;
 using System.Text;
 using System.Threading.Channels;
 
 namespace RedisClone;
 
-delegate SessionContext SessionContextFactory(Stream stream, SimpleBufferedStream bufferedStream, ChannelWriter<PendingCommand> writer, ServerConfiguration configuration);
+delegate SessionContext SessionContextFactory(
+    IPEndPoint iPEndPoint, 
+    Stream stream, 
+    SimpleBufferedStream bufferedStream, 
+    ChannelWriter<PendingCommand> writer, 
+    ServerConfiguration configuration
+    );
 
 class SessionException : Exception
 {
@@ -12,6 +19,7 @@ class SessionException : Exception
 }
 class SessionContext
 {
+    public IPEndPoint IPEndPoint { get; }
     public Stream RawStream { get; }
     public SimpleBufferedStream BufferedStream { get; }
     public ChannelWriter<PendingCommand> CommandChannel { get; }
@@ -23,16 +31,25 @@ class SessionContext
 
     public static SessionContextFactory Factory(Encoding encoding)
     {
-        return (stream, bufferedStream, writer, serverConfiguration) => new SessionContext(stream, bufferedStream, writer, encoding, serverConfiguration);
+        return (iPEndPoint, stream, bufferedStream, writer, serverConfiguration) => 
+        new SessionContext(
+            iPEndPoint, 
+            stream, 
+            bufferedStream, 
+            writer, 
+            encoding, 
+            serverConfiguration);
     }
 
     public SessionContext(
+        IPEndPoint iPEndPoint,
         Stream rawStream, 
         SimpleBufferedStream bufferedStream, 
         ChannelWriter<PendingCommand> channelWriter, 
         Encoding encoding,
         ServerConfiguration serverConfiguration)
     {
+        IPEndPoint = iPEndPoint;
         RawStream = rawStream;
         BufferedStream = bufferedStream;
         CommandChannel = channelWriter;

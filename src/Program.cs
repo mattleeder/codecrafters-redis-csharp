@@ -18,7 +18,12 @@ public class Configuration
     public const int RespReaderBufferedStreamSize = 8192;
     public const int MaxCommandArgs = 1024;
     public const int ClearTimerResolutionMs = 50;
-    public ServerConfiguration serverConfiguration;
+    public ServerConfiguration ServerConfiguration;
+
+    public Configuration(ServerConfiguration serverConfiguration)
+    {
+        ServerConfiguration = serverConfiguration;
+    }
 }
 public enum ServerRole
 {
@@ -32,6 +37,7 @@ public class ServerConfiguration
     public IPEndPoint? PrimaryEndPoint { get; set; }
     public string? ReplicationId { get; set; }
     public long ReplicationOffset = 0;
+    public Encoding Encoding { get; } = Encoding.UTF8;
 
     public string RoleString() {
         return Role switch
@@ -60,10 +66,8 @@ class Program
     static async Task<int> Main(string[] args)
     {
         // BenchmarkRunner.Run<DatabaseBenchmark>();
-        Configuration configuration = new();
         ServerConfiguration serverConfiguration = new();
-
-        configuration.serverConfiguration = serverConfiguration;
+        Configuration configuration = new(serverConfiguration);
 
         Option<int?> port = new("--port")
         {
@@ -112,7 +116,6 @@ class Program
                 return 1;
             }
 
-            Console.WriteLine("Setting role to replica");
             IPEndPoint endPoint = new(addresses[0], parsedPort);
             serverConfiguration.Role = ServerRole.Replica;
             serverConfiguration.PrimaryEndPoint = endPoint;
@@ -128,16 +131,13 @@ class Program
         ILogger<Program> programLogger = loggerFactory.CreateLogger<Program>();
         ILogger<Server> serverLogger = loggerFactory.CreateLogger<Server>();
         ILogger executorLogger = loggerFactory.CreateLogger("executor");
+        ILogger propagatorLogger = loggerFactory.CreateLogger("propagator");
+
+        CommandPropagator.Initialise(propagatorLogger);
 
         IStreamFactory streamFactory = Configuration.Debug
             ? new DebugStreamFactory(loggerFactory.CreateLogger<DebugNetworkStream>())
             : new PassthroughStreamFactory();
-
-        switch (serverConfiguration.Role)
-        {
-            
-        }
-
 
 
         UTF8Encoding encoding = new(false);
@@ -153,39 +153,24 @@ class Program
 
         Channel<PendingCommand> channel = Channel.CreateUnbounded<PendingCommand>(channelOptions);
 
-        TcpClient? replicaClient = null;
-        TcpListener? primaryListener = null;
         CancellationTokenSource cts = new();
+        TcpListener listener = new(IPAddress.Any, configuration.ServerConfiguration.Port);
+
+        TcpClient? replicaClient = null;
         if (serverConfiguration.Role == ServerRole.Replica)
         {
-            if (serverConfiguration.PrimaryEndPoint == null)
-            {
-                throw new NullReferenceException("Primary End Point should not be null");
-            }
-            replicaClient = new(serverConfiguration.PrimaryEndPoint!);
-            Console.CancelKeyPress += (_, e) =>
-            {
-                programLogger.LogInformation("Ctrl-C received, shutting down...");
-                e.Cancel = true;
-                cts.Cancel();
-                channel.Writer.Complete();
-                replicaClient.Close();
-            };
+            replicaClient = new();
         }
-        else
+
+        Console.CancelKeyPress += (_, e) =>
         {
-            primaryListener = new(IPAddress.Any, configuration.serverConfiguration.Port);
-            Console.CancelKeyPress += (_, e) =>
-            {
-                programLogger.LogInformation("Ctrl-C received, shutting down...");
-                e.Cancel = true;
-                cts.Cancel();
-                channel.Writer.Complete();
-                primaryListener.Stop();
-            };
-        }
-
-
+            programLogger.LogInformation("Ctrl-C received, shutting down...");
+            e.Cancel = true;
+            cts.Cancel();
+            channel.Writer.Complete();
+            listener.Stop();
+            replicaClient?.Close();
+        };
 
         Task executorTask = Task.Run(() => CommandExecutor.RunLoop(context, channel.Reader, executorLogger));
 
@@ -194,24 +179,21 @@ class Program
             TaskContinuationOptions.OnlyOnFaulted);
 
         ServerDependencies sharedDependencies = new(
+            listener,
             encoding,
             respReader,
             channel.Writer,
             serverLogger,
             streamFactory,
-            configuration.serverConfiguration,
+            configuration.ServerConfiguration,
             sessionContextFactory
         );
 
         ServerDependencies serverDependencies;
-        switch (configuration.serverConfiguration.Role)
+        switch (configuration.ServerConfiguration.Role)
         {
             case ServerRole.Primary:
-                if (primaryListener == null)
-                {
-                    throw new NullReferenceException("primaryListener should not be null");
-                }
-                serverDependencies = PrimaryServerDependencies.FromServerDependencies(primaryListener, sharedDependencies);
+                serverDependencies = sharedDependencies;
                 break;
             case ServerRole.Replica:
                 if (replicaClient == null)

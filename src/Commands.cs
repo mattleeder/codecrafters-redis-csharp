@@ -8,6 +8,8 @@ interface ICommand
     void Execute(RedisContext context, ArrayBufferWriter<byte> writer);
 }
 
+interface IWrites : ICommand { }
+
 interface IBlockingCommand : ICommand
 {
     string[] BlockingKeys { get; }
@@ -313,7 +315,7 @@ class EchoCommand : ICommand
     }
 }
 
-class SetCommand : ICommand
+class SetCommand : ICommand, IWrites
 {
     private readonly string key;
     private readonly string value;
@@ -373,7 +375,7 @@ class GetCommand : ICommand
     }
 }
 
-class RPushCommand : IWakesBlockedCommands
+class RPushCommand : IWakesBlockedCommands, IWrites
 {
     private readonly string key;
     private readonly List<string> values;
@@ -401,7 +403,7 @@ class RPushCommand : IWakesBlockedCommands
     }
 }
 
-class LPushCommand : IWakesBlockedCommands
+class LPushCommand : IWakesBlockedCommands, IWrites
 {
     private readonly string key;
     private readonly List<string> values;
@@ -479,7 +481,7 @@ class LLenCommand : ICommand
     }
 }
 
-class LPopCommand : ICommand
+class LPopCommand : ICommand, IWrites
 {
     private readonly string key;
     private readonly int count = 1;
@@ -520,7 +522,7 @@ class LPopCommand : ICommand
     }
 }
 
-class BLPopCommand : IBlockingCommand
+class BLPopCommand : IBlockingCommand, IWrites
 {
     private readonly string key;
     public string[] BlockingKeys { get; }
@@ -583,7 +585,7 @@ class TypeCommand : ICommand
     }
 }
 
-class XAddCommand : IWakesBlockedCommands
+class XAddCommand : IWakesBlockedCommands, IWrites
 {
     private readonly string key;
     private readonly long? millisecondsTime;
@@ -936,7 +938,7 @@ class XReadCommand : IBlockingCommand
     }
 }
 
-class IncrCommand : ICommand
+class IncrCommand : ICommand, IWrites
 {
     private readonly string key;
     public IncrCommand(string[] args)
@@ -1125,6 +1127,9 @@ class PSyncCommand : ISessionCommand
         {
             RespWriter.WriteSimpleString($"FULLRESYNC {session.ServerConfiguration.ReplicationId} {0}", session.Encoding, writer);
             WriteRDB(writer);
+
+            // @TODO: add connection to propagator
+            CommandPropagator.AddReplica(session.IPEndPoint, session.RawStream);
             return new();
         }
         return new();
