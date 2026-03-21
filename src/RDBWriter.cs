@@ -3,30 +3,32 @@ using System.Text;
 
 namespace RedisClone;
 
+static class RDBConstants
+{
+    public static readonly Encoding Encoding = Encoding.ASCII;
+    public static readonly byte[] MagicString = Encoding.GetBytes("REDIS");
+    public static readonly byte[] VersionNumber = Encoding.GetBytes("0003");
+    public static readonly byte[] Eof = new byte[1]{ 0xFF };
+    public static readonly byte[] SelectDb = new byte[1]{ 0xFE };
+    public static readonly byte[] ExpireTime = new byte[1]{ 0xFD };
+    public static readonly byte[] ExpireTimeMs = new byte[1]{ 0xFC };
+    public static readonly byte[] ResizeDb = new byte[1]{ 0xFB };
+    public static readonly byte[] Aux = new byte[1]{ 0xFA };
+}
 static class RDBWriter
 {
-    private static readonly Encoding encoding = Encoding.ASCII;
-    private static readonly byte[] magicString = encoding.GetBytes("REDIS");
-    private static readonly byte[] versionNumber = encoding.GetBytes("0003");
-    private static readonly byte[] eof = new byte[1]{ 0xFF };
-    private static readonly byte[] selectDb = new byte[1]{ 0xFE };
-    private static readonly byte[] expireTime = new byte[1]{ 0xFD };
-    private static readonly byte[] expireTimeMs = new byte[1]{ 0xFC };
-    private static readonly byte[] resizeDb = new byte[1]{ 0xFB };
-    private static readonly byte[] aux = new byte[1]{ 0xFA };
-    
     public static void WriteMagicString(IBufferWriter<byte> writer)
     {
-        writer.Write(magicString);
+        writer.Write(RDBConstants.MagicString);
     }
 
     public static void WriteVersionNumber(IBufferWriter<byte> writer)
     {
-        writer.Write(versionNumber);
+        writer.Write(RDBConstants.VersionNumber);
     }
 
     public static void WriteEOF(IBufferWriter<byte> writer)
     {
-        writer.Write(eof);
+        writer.Write(RDBConstants.Eof);
     }
 }

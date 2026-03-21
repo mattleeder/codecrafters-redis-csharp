@@ -1077,6 +1077,16 @@ class ReplconfCommand : ISessionCommand
         RespWriter.WriteSimpleString("OK", session.Encoding, writer);
     }
 
+    private async Task Acknowledgements(SessionContext session, string feature, ArrayBufferWriter<byte> writer)
+    {
+        // REPLCONF ACK 0
+        RespWriter.WriteArrayHeader(3, session.Encoding, writer);
+        RespWriter.WriteBulkString("REPLCONF", session.Encoding, writer);
+        RespWriter.WriteBulkString("ACK", session.Encoding, writer);
+        RespWriter.WriteBulkString("0", session.Encoding, writer);
+        // RespWriter.WriteSimpleString("REPLCONF ACK 0", session.Encoding, writer);
+    }
+
     public async ValueTask ExecuteOnSession(SessionContext session, ArrayBufferWriter<byte> writer)
     {
         switch (command.ToLowerInvariant())
@@ -1086,6 +1096,9 @@ class ReplconfCommand : ISessionCommand
                 break;
             case "capa":
                 await Capabilities(session, commandArgs, writer);
+                break;
+            case "getack":
+                await Acknowledgements(session, commandArgs, writer);
                 break;
             default:
                 throw new CommandParserException($"REPLCONF could not understand command '{command}'");
@@ -1117,7 +1130,8 @@ class PSyncCommand : ISessionCommand
         RDBWriter.WriteVersionNumber(rdbFile);
         RDBWriter.WriteEOF(rdbFile);
 
-        writer.Write(Encoding.ASCII.GetBytes($"${rdbFile.WrittenSpan.Length}\r\n"));
+        // $<length_of_file>\r\n<binary_contents_of_file>
+        writer.Write(Encoding.UTF8.GetBytes($"${rdbFile.WrittenSpan.Length}\r\n"));
         writer.Write(rdbFile.WrittenSpan.ToArray());
     }
 

@@ -34,6 +34,34 @@ class SimpleBufferedStream
         return byteCount;
     }
 
+    public async Task<bool> ReadUntilByte(IBufferWriter<byte> writer, byte terminator)
+    {
+        int startPosition = readHead;
+        int currentByte;
+        while (true)
+        {
+            if (readHead >= byteCount)
+            {
+                // Write current bytes into writer
+                writer.Write(activeBuffer.AsSpan()[startPosition..readHead]);
+                await FillBuffer();
+                if (byteCount == 0)
+                {
+                    return false;
+                }
+                startPosition = readHead;
+            }
+
+            currentByte = activeBuffer[readHead++];
+            // Shouldnt read \n without \r
+            if (currentByte == terminator)
+            {
+                writer.Write(activeBuffer.AsSpan()[startPosition..readHead]);
+                return true;
+            }
+        }
+    }
+
     public async Task<bool> ReadUntilCRLFStrict(IBufferWriter<byte> writer)
     {
         // Cannot contain \n or \r by themselves

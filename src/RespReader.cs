@@ -4,7 +4,10 @@ using System.Text;
 
 namespace RedisClone;
 
-abstract class RespValue { }
+abstract class RespValue
+{
+    public override abstract string ToString();
+}
 
 class RespSimpleString : RespValue
 {
@@ -13,6 +16,11 @@ class RespSimpleString : RespValue
     public RespSimpleString(string value)
     {
         Value = value;
+    }
+
+    public override string ToString()
+    {
+        return Value;
     }
 }
 
@@ -24,6 +32,11 @@ class RespSimpleError : RespValue
     {
         Value = value;
     }
+
+    public override string ToString()
+    {
+        return Value;
+    }
 }
 
 class RespInteger : RespValue
@@ -33,6 +46,11 @@ class RespInteger : RespValue
     public RespInteger(long value)
     {
         Value = value;
+    }
+
+    public override string ToString()
+    {
+        return Value.ToString();
     }
 }
 
@@ -44,6 +62,11 @@ class RespBulkString : RespValue
     {
         Value = value;
     }
+
+    public override string ToString()
+    {
+        return Value ?? "null";
+    }
 }
 
 class RespArray : RespValue
@@ -54,11 +77,30 @@ class RespArray : RespValue
     {
         Elements = elements.AsReadOnly();
     }
+
+    public override string ToString()
+    {
+        if (Elements == null)
+        {
+            return "RespArray[null]";
+        }
+        StringBuilder stringBuilder = new();
+        stringBuilder.Append($"RespArray[{Elements.Count}]");
+        foreach (RespValue value in Elements)
+        {
+            stringBuilder.Append(value.ToString());
+        }
+        return stringBuilder.ToString();
+    }
 }
 
 class RespNull : RespValue
 {
     // Nothing to store
+    public override string ToString()
+    {
+        return "RespNull";
+    }
 }
 
 class RespBoolean : RespValue
@@ -68,6 +110,11 @@ class RespBoolean : RespValue
     public RespBoolean(bool value)
     {
         Value = value;
+    }
+
+    public override string ToString()
+    {
+        return Value.ToString();
     }
 }
 
@@ -79,6 +126,11 @@ class RespDouble : RespValue
     {
         Value = value;
     }
+
+    public override string ToString()
+    {
+        return Value.ToString();
+    }
 }
 
 class RespBigNumber : RespValue
@@ -89,6 +141,11 @@ class RespBigNumber : RespValue
     {
         Value = value;
     }
+
+    public override string ToString()
+    {
+        return Value.ToString();
+    }
 }
 
 class RespBulkError : RespValue
@@ -98,6 +155,11 @@ class RespBulkError : RespValue
     public RespBulkError(string value)
     {
         Value = value;
+    }
+
+    public override string ToString()
+    {
+        return Value;
     }
 }
 
@@ -110,6 +172,11 @@ class RespVerbatimString : RespValue
     {
         Encoding = encoding;
         Value = value;
+    }
+
+    public override string ToString()
+    {
+        return $"{Encoding}:{Value}";
     }
 }
 
@@ -146,7 +213,7 @@ class RespReader
             throw new RespReaderException($"Failed to read {numBytes} from stream");
         }
     }
-    
+
     private async Task<string> ReadStringUntilCRLFStrict(SimpleBufferedStream stream)
     {
         ArrayBufferWriter<byte> writer = new();
@@ -262,7 +329,7 @@ class RespReader
             // '|' => ReadAttribute(stream),
             // '~' => ReadSet(stream),
             // '>' => ReadPush(stream),
-            _ => throw new RespReaderException($"Unexpected prefixInt: {prefixInt}")
+            _ => throw new RespReaderException($"Unexpected prefixInt: {prefixInt}({(char)prefixInt})")
         };
     }
 }

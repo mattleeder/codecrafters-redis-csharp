@@ -149,7 +149,7 @@ class PrimaryServer : Server
 {
     public PrimaryServer(ServerDependencies deps) : base(deps) { }
 
-    override public async Task Run(CancellationToken cancellationToken = default)
+    public override async Task Run(CancellationToken cancellationToken = default)
     {
         Task executorTask = Task.Run(() => CommandPropagator.Run(), CancellationToken.None);
 
@@ -177,7 +177,7 @@ class PrimaryServer : Server
         using (client)
         {
             Stream rawStream = streamFactory.CreateStream(client.GetStream());
-            SimpleBufferedStream stream = new(rawStream, Configuration.RespReaderBufferedStreamSize);
+            SimpleBufferedStream stream = new(rawStream, Configuration.BufferedStreamSize);
             SessionContext session = sessionContextFactory(
                 (IPEndPoint)client.Client.RemoteEndPoint!,
                 rawStream,
@@ -277,9 +277,9 @@ class ReplicaServer : Server
         logger.LogError("{Exception}", exception);
     }
 
-    private async Task PerformReplicationHandshake()
+    private async Task PerformReplicationHandshake(Stream rawStream, SimpleBufferedStream bufferedStream)
     {
-        await ReplicationHandshake.PerformHandshake(primaryConnection.GetStream(), serverConfiguration, logger);
+        await ReplicationHandshake.PerformHandshake(rawStream, bufferedStream, respReader, serverConfiguration, logger);
     }
 
     private async Task HandlePrimaryConnectionCommand(PendingCommand pendingCommand)
@@ -295,7 +295,7 @@ class ReplicaServer : Server
         logger.LogInformation("Server response: {response}", encoding.GetString(serverMessage));
     }
 
-    override public async Task Run(CancellationToken cancellationToken = default)
+    public override async Task Run(CancellationToken cancellationToken = default)
     {
         if (serverConfiguration.PrimaryEndPoint == null)
         {
@@ -303,11 +303,14 @@ class ReplicaServer : Server
         }
 
         primaryConnection.Connect(serverConfiguration.PrimaryEndPoint);
+        Stream primaryRawStream = streamFactory.CreateStream(primaryConnection.GetStream());
+        SimpleBufferedStream bufferedPrimaryStream = new(primaryRawStream, Configuration.BufferedStreamSize);
+
         logger.LogInformation("Replica server connected to {Connection}", primaryConnection.Client.RemoteEndPoint);
 
-        await PerformReplicationHandshake();
+        await PerformReplicationHandshake(primaryRawStream, bufferedPrimaryStream);
         
-        _ = Task.Run(() => HandlePrimaryConnection(), CancellationToken.None);
+        _ = Task.Run(() => HandlePrimaryConnection(primaryRawStream, bufferedPrimaryStream), CancellationToken.None);
 
         listener.Start();
         while (true)
@@ -325,13 +328,18 @@ class ReplicaServer : Server
         }
     }
 
-    private async Task HandlePrimaryConnection()
+    private async Task HandlePrimaryConnection(Stream rawStream, SimpleBufferedStream bufferedStream)
     {
         using (primaryConnection)
         {
-            Stream rawStream = streamFactory.CreateStream(primaryConnection.GetStream());
-            SimpleBufferedStream bufferedStream = new(rawStream, Configuration.RespReaderBufferedStreamSize);
-
+            SessionContext session = sessionContextFactory(
+                (IPEndPoint)primaryConnection.Client.RemoteEndPoint!,
+                rawStream,
+                bufferedStream, 
+                commandChannel, 
+                serverConfiguration
+                );
+                
             while (true)
             {   
                 try
@@ -352,7 +360,14 @@ class ReplicaServer : Server
                     ICommand command = CommandParser.Parse(value);
                     TaskCompletionSource<byte[]> tcs = new();
                     PendingCommand pendingCommand = new(command, tcs, value);
-                    await HandlePrimaryConnectionCommand(pendingCommand);
+                    if (pendingCommand.Command is ISessionCommand sessionCommand)
+                    {
+                        await HandleSessionCommand(sessionCommand, session);
+                    }
+                    else
+                    {
+                        await HandlePrimaryConnectionCommand(pendingCommand);
+                    }
 
                 }
                 catch (IOException)
@@ -375,7 +390,7 @@ class ReplicaServer : Server
         using (client)
         {
             Stream rawStream = streamFactory.CreateStream(client.GetStream());
-            SimpleBufferedStream stream = new(rawStream, Configuration.RespReaderBufferedStreamSize);
+            SimpleBufferedStream stream = new(rawStream, Configuration.BufferedStreamSize);
             SessionContext session = sessionContextFactory(
                 (IPEndPoint)client.Client.RemoteEndPoint!,
                 rawStream,
@@ -409,8 +424,7 @@ class ReplicaServer : Server
                     {
                         await HandleWriteCommand();
                     }
-
-                    if (pendingCommand.Command is ISessionCommand sessionCommand)
+                    else if (pendingCommand.Command is ISessionCommand sessionCommand)
                     {
                         await HandleSessionCommand(sessionCommand, session);
                     }
@@ -463,24 +477,21 @@ class ReplicaServer : Server
 
 static class ReplicationHandshake
 {
-    static async public Task PerformHandshake(NetworkStream stream, ServerConfiguration serverConfiguration, ILogger logger)
+    static async public Task PerformHandshake(Stream rawStream, SimpleBufferedStream bufferedStream, RespReader respReader, ServerConfiguration serverConfiguration, ILogger logger)
     {
         Encoding encoding = serverConfiguration.Encoding;
 
         logger.LogInformation("Performing replication handshake...");
-
-        byte[] buffer = new byte[Configuration.ReplicationHandshakeBufferSize];
         ArrayBufferWriter<byte> writer = new();
 
         // Send PING
         RespWriter.WriteArrayHeader(1, encoding, writer);
         RespWriter.WriteBulkString("PING", encoding, writer);
-        await stream.WriteAsync(writer.WrittenSpan.ToArray());
+        await rawStream.WriteAsync(writer.WrittenSpan.ToArray());
         
-        int receivedBytes = await stream.ReadAsync(buffer);
-        string receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
-
-        logger.LogInformation("Replication handshake: Sent PING received, '{message}'", receivedMessage);
+        // Expect OK
+        RespValue? value = await respReader.ReadValue(bufferedStream);
+        logger.LogInformation("Replication handshake: Sent PING received, '{message}'", value?.ToString());
 
         // Send REPLCONF listening-port
         writer.Clear();
@@ -488,12 +499,11 @@ static class ReplicationHandshake
         RespWriter.WriteBulkString("REPLCONF", encoding, writer);
         RespWriter.WriteBulkString("listening-port", encoding, writer);
         RespWriter.WriteBulkString(serverConfiguration.Port.ToString(), encoding, writer);
-        await stream.WriteAsync(writer.WrittenSpan.ToArray());
+        await rawStream.WriteAsync(writer.WrittenSpan.ToArray());
 
-        receivedBytes = await stream.ReadAsync(buffer);
-        receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
-
-        logger.LogInformation("Replication handshake: Sent REPLCONF listening-port {port}, received '{message}'", serverConfiguration.Port, receivedMessage);
+        // Expect OK
+        value = await respReader.ReadValue(bufferedStream);
+        logger.LogInformation("Replication handshake: Sent REPLCONF listening-port {port}, received '{message}'", serverConfiguration.Port, value?.ToString());
 
         // Send REPLCONF capa psync2
         writer.Clear();
@@ -501,12 +511,11 @@ static class ReplicationHandshake
         RespWriter.WriteBulkString("REPLCONF", encoding, writer);
         RespWriter.WriteBulkString("capa", encoding, writer);
         RespWriter.WriteBulkString("psync2", encoding, writer);
-        await stream.WriteAsync(writer.WrittenSpan.ToArray());
+        await rawStream.WriteAsync(writer.WrittenSpan.ToArray());
 
-        receivedBytes = await stream.ReadAsync(buffer);
-        receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
-
-        logger.LogInformation("Replication handshake: Sent REPLCONF capa psync2, received '{message}'", receivedMessage);
+        // Expect OK
+        value = await respReader.ReadValue(bufferedStream);
+        logger.LogInformation("Replication handshake: Sent REPLCONF capa psync2, received '{message}'", value?.ToString());
 
         // Send PSYNC ? -1
         writer.Clear();
@@ -514,11 +523,21 @@ static class ReplicationHandshake
         RespWriter.WriteBulkString("PSYNC", encoding, writer);
         RespWriter.WriteBulkString("?", encoding, writer);
         RespWriter.WriteBulkString("-1", encoding, writer);
-        await stream.WriteAsync(writer.WrittenSpan.ToArray());
+        await rawStream.WriteAsync(writer.WrittenSpan.ToArray());
 
-        receivedBytes = await stream.ReadAsync(buffer);
-        receivedMessage = encoding.GetString(buffer[0..receivedBytes]);
+        // Expect +FULLRESYNC <REPL_ID> 0\r\n
+        value = await respReader.ReadValue(bufferedStream);
+        logger.LogInformation("Replication handshake: Sent PSYNC ? -1, received '{message}'", value?.ToString());
 
-        logger.LogInformation("Replication handshake: Sent PSYNC ? -1, received '{message}'", receivedMessage);
+        // Read RDB file
+        // $<length_of_file>\r\n<binary_contents_of_file>
+        // @TODO: only read until EOF
+        ArrayBufferWriter<byte> rdbWriter = new();
+        await RDBReader.ReadRDB(bufferedStream, rdbWriter);
+        string rdbString = encoding.GetString(rdbWriter.WrittenSpan.ToArray());
+
+        logger.LogInformation("RDB string:\n{RDB String}", rdbString);
+        logger.LogInformation("RDB Bytes:\n{RDB Bytes}", rdbWriter.WrittenSpan.ToArray());
+        logger.LogInformation("Handshake complete!");
     }
 }
