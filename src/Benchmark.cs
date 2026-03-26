@@ -55,39 +55,6 @@ public class WriteBulkStringBenchmark
     }
 }
 
-// [MemoryDiagnoser] // shows allocations
-// public class RespReaderBenchmark
-// {
-//     private readonly UTF8Encoding encoding = new(false);
-//     private MemoryStream inputStream;
-//     private SimpleBufferedStream stream;
-//     private const string TestValue = "+hello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test stringhello world this is a test string\r\n";
-
-//     private RespReader newRespReader;
-//     private OldRespReader oldRespReader;
-
-//     [IterationSetup]
-//     public void Setup()
-//     {
-//         newRespReader = new(encoding);
-//         oldRespReader = new(encoding);
-//         inputStream = new(encoding.GetBytes(TestValue));
-//         stream = new(inputStream, Configuration.RespReaderBufferedStreamSize);
-//     }
-
-//     [Benchmark(Baseline = true)]
-//     public void NewReader()
-//     {
-//         newRespReader.ReadValue(stream).GetAwaiter().GetResult();
-//     }
-
-//     [Benchmark]
-//     public void OldReader()
-//     {
-//         oldRespReader.ReadValue(stream).GetAwaiter().GetResult();
-//     }
-// }
-
 [MemoryDiagnoser] // shows allocations
 public class DatabaseBenchmark
 {

@@ -1,17 +1,71 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text;
-using System.Threading.Channels;
 
 namespace RedisClone;
 
-delegate SessionContext SessionContextFactory(
-    IPEndPoint iPEndPoint, 
-    Stream stream, 
-    SimpleBufferedStream bufferedStream, 
-    ChannelWriter<PendingCommand> writer, 
-    ServerConfiguration configuration
-    );
+delegate SessionContextBuilder SessionContextFactory(
+    IPEndPoint ipEndpoint,
+    SimpleBufferedStream bufferedStream,
+    CommandExecutor commandExecutor,
+    ServerConfiguration serverConfiguration
+);
+
+class SessionContextBuilderException : Exception
+{
+    public SessionContextBuilderException(string message) : base(message) { }
+}
+
+class SessionContextBuilder
+{
+    private ResponseWriter responseWriter;
+    private IPEndPoint ipEndPoint;
+    private SimpleBufferedStream bufferedStream;
+    private CommandExecutor commandExecutor;
+    private CommandPropagator? commandPropagator;
+    private ServerConfiguration serverConfiguration;
+
+    public SessionContextBuilder(
+        ResponseWriter responseWriter,
+        IPEndPoint ipEndPoint,
+        SimpleBufferedStream bufferedStream,
+        CommandExecutor commandExecutor,
+        ServerConfiguration serverConfiguration
+    )
+    {
+        this.responseWriter = responseWriter;
+        this.ipEndPoint = ipEndPoint;
+        this.bufferedStream = bufferedStream;
+        this.commandExecutor = commandExecutor;
+        this.serverConfiguration = serverConfiguration;
+    }
+
+    public SessionContextBuilder WithCommandPropagator(CommandPropagator commandPropagator)
+    {
+        this.commandPropagator = commandPropagator;
+        return this;
+    }
+
+    public SessionContext Build()
+    {
+        return new(
+            ipEndPoint, 
+            bufferedStream, 
+            commandExecutor, 
+            commandPropagator, 
+            responseWriter, 
+            serverConfiguration);
+    }
+
+    public static SessionContextFactory GetSessionContextFactory(ResponseWriterFactory responseWriterFactory)
+    {
+        ResponseWriter responseWriter = responseWriterFactory();
+        return (ipEndpoint, bufferedStream, commandExecutor, serverConfiguration) =>
+        {
+            return new(responseWriter, ipEndpoint, bufferedStream, commandExecutor, serverConfiguration);
+        };
+    }
+}
 
 class SessionException : Exception
 {
@@ -20,40 +74,30 @@ class SessionException : Exception
 class SessionContext
 {
     public IPEndPoint IPEndPoint { get; }
-    public Stream RawStream { get; }
     public SimpleBufferedStream BufferedStream { get; }
-    public ChannelWriter<PendingCommand> CommandChannel { get; }
-    public Encoding Encoding { get; }
+    public Stream UnderlyingStream { get; }
+    public CommandExecutor CommandExecutor { get; }
+    public CommandPropagator? CommandPropagator { get; }
+    public ResponseWriter ResponseWriter { get; }
     public ServerConfiguration ServerConfiguration { get; }
-    public bool IsTransactionActive => isTransactionActive;
-    private bool isTransactionActive = false;
+    public bool IsTransactionActive { get; private set; }
     private readonly Queue<PendingCommand> transactionCommands;
-
-    public static SessionContextFactory Factory(Encoding encoding)
-    {
-        return (iPEndPoint, stream, bufferedStream, writer, serverConfiguration) => 
-        new SessionContext(
-            iPEndPoint, 
-            stream, 
-            bufferedStream, 
-            writer, 
-            encoding, 
-            serverConfiguration);
-    }
+    public int TransactionQueueCount => transactionCommands.Count;
 
     public SessionContext(
-        IPEndPoint iPEndPoint,
-        Stream rawStream, 
+        IPEndPoint ipEndPoint,
         SimpleBufferedStream bufferedStream, 
-        ChannelWriter<PendingCommand> channelWriter, 
-        Encoding encoding,
+        CommandExecutor commandExecutor,
+        CommandPropagator? commandPropagator,
+        ResponseWriter responseWriter,
         ServerConfiguration serverConfiguration)
     {
-        IPEndPoint = iPEndPoint;
-        RawStream = rawStream;
+        IPEndPoint = ipEndPoint;
         BufferedStream = bufferedStream;
-        CommandChannel = channelWriter;
-        Encoding = encoding;
+        UnderlyingStream = BufferedStream.UnderlyingStream;
+        CommandExecutor = commandExecutor;
+        CommandPropagator = commandPropagator;
+        ResponseWriter = responseWriter;
         ServerConfiguration = serverConfiguration;
         transactionCommands = new();
     }
@@ -73,11 +117,6 @@ class SessionContext
         return transactionCommands.TryDequeue(out command);
     }
 
-    public int TransactionQueueCount()
-    {
-        return transactionCommands.Count;
-    }
-
     public void ClearTransactionQueue()
     {
         transactionCommands.Clear();
@@ -85,23 +124,23 @@ class SessionContext
 
     public bool StartTransaction()
     {
-        if (isTransactionActive)
+        if (IsTransactionActive)
         {
             return false;
         }
 
-        isTransactionActive = true;
+        IsTransactionActive = true;
         return true;
     }
 
     public bool EndTransaction()
     {
-        if (!isTransactionActive)
+        if (!IsTransactionActive)
         {
             return false;
         }
 
-        isTransactionActive = false;
+        IsTransactionActive = false;
         return true;
     }
 }

@@ -40,13 +40,6 @@ public class DebugNetworkStream : Stream, IDebugStream
     private readonly MemoryStream memoryStream;
     private long printCursor = 0;
     private int readHead = 0;
-    
-    public DebugNetworkStream(NetworkStream networkStream, ILogger<DebugNetworkStream> logger)
-    {
-        this.logger = logger;
-        this.networkStream = networkStream;
-        this.memoryStream = new();
-    }
 
     protected override void Dispose(bool disposing)
     {
@@ -59,7 +52,7 @@ public class DebugNetworkStream : Stream, IDebugStream
 
     private int ReadFromNetwork(int minBytes = 0)
     {
-        const int bufferSize = Configuration.DebugNetworkStreamBufferSize;
+        const int bufferSize = CompileTimeConfiguration.DebugNetworkStreamBufferSize;
         byte[] buffer = new byte[bufferSize];
         int totalRead = 0;
 
@@ -79,6 +72,13 @@ public class DebugNetworkStream : Stream, IDebugStream
         }
 
         return totalRead;
+    }
+
+    public DebugNetworkStream(NetworkStream networkStream, ILogger<DebugNetworkStream> logger)
+    {
+        this.logger = logger;
+        this.networkStream = networkStream;
+        this.memoryStream = new();
     }
 
     public override int Read(byte[] buffer, int offset, int count)

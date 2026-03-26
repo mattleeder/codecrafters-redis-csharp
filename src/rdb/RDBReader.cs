@@ -32,10 +32,6 @@ static class RDBReader
 
         return value;
     }
-    // public static async Task<bool> ReadUntilEof(SimpleBufferedStream stream, ArrayBufferWriter<byte> writer)
-    // {
-    //     return await stream.ReadUntilByte(writer, RDBConstants.Eof[0]);
-    // }
 
     public static async Task ReadRDB(SimpleBufferedStream stream, ArrayBufferWriter<byte> writer)
     {

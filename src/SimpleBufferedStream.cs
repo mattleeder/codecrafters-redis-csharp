@@ -2,22 +2,16 @@ using System.Buffers;
 
 namespace RedisClone;
 
+// SimpleBufferedStream does not own the stream and should not be
+// responsible for disposing it
 class SimpleBufferedStream
 {
-    private readonly Stream stream;
+    public Stream UnderlyingStream { get; init; }
     private byte[] activeBuffer;
     private byte[] prefetchBuffer;
     private int readHead = 0;
     private int byteCount = 0;
     private Task<int> prefetchTask;
-    public SimpleBufferedStream(Stream stream, int bufferSize)
-    {
-        this.stream = stream;
-        this.activeBuffer = new byte[bufferSize];
-        this.prefetchBuffer = new byte[bufferSize];
-        // Start prefetching immediately
-        prefetchTask = stream.ReadAsync(prefetchBuffer).AsTask();
-    }
 
     private async Task<int> FillBuffer()
     {
@@ -29,37 +23,71 @@ class SimpleBufferedStream
         (activeBuffer, prefetchBuffer) = (prefetchBuffer, activeBuffer);        
 
         // Start next prefetch
-        prefetchTask = stream.ReadAsync(prefetchBuffer).AsTask();
+        prefetchTask = UnderlyingStream.ReadAsync(prefetchBuffer).AsTask();
         
         return byteCount;
+    }
+
+    public SimpleBufferedStream(Stream stream, int bufferSize)
+    {
+        this.UnderlyingStream = stream;
+        this.activeBuffer = new byte[bufferSize];
+        this.prefetchBuffer = new byte[bufferSize];
+        // Start prefetching immediately
+        prefetchTask = stream.ReadAsync(prefetchBuffer).AsTask();
     }
 
     public async Task<bool> ReadUntilByte(IBufferWriter<byte> writer, byte terminator)
     {
         int startPosition = readHead;
-        int currentByte;
         while (true)
         {
             if (readHead >= byteCount)
             {
                 // Write current bytes into writer
-                writer.Write(activeBuffer.AsSpan()[startPosition..readHead]);
-                await FillBuffer();
-                if (byteCount == 0)
+                writer.Write(activeBuffer.AsSpan(startPosition, readHead - startPosition));
+                if (await FillBuffer() == 0)
                 {
                     return false;
                 }
                 startPosition = readHead;
             }
 
-            currentByte = activeBuffer[readHead++];
-            // Shouldnt read \n without \r
-            if (currentByte == terminator)
+            if (activeBuffer[readHead++] == terminator)
             {
                 writer.Write(activeBuffer.AsSpan()[startPosition..readHead]);
                 return true;
             }
         }
+    }
+
+    public async Task<bool> ReadUntilByte(IBufferWriter<byte> writer, byte terminator, int maxBytes)
+    {
+        // @TODO: can we avoid checking after every byte?     
+        int startPosition = readHead;
+        while (maxBytes > 0)
+        {
+            if (readHead >= byteCount)
+            {
+                // Write current bytes into writer
+                writer.Write(activeBuffer.AsSpan(startPosition, readHead - startPosition));
+                if (await FillBuffer() == 0)
+                {
+                    return false;
+                }
+                startPosition = readHead;
+            }
+
+            if (activeBuffer[readHead++] == terminator)
+            {
+                writer.Write(activeBuffer.AsSpan()[startPosition..readHead]);
+                return true;
+            }
+
+            maxBytes--;
+        }
+
+        return false;
     }
 
     public async Task<bool> ReadUntilCRLFStrict(IBufferWriter<byte> writer)
@@ -74,9 +102,8 @@ class SimpleBufferedStream
             if (readHead >= byteCount)
             {
                 // Write current bytes into writer
-                writer.Write(activeBuffer.AsSpan()[startPosition..readHead]);
-                await FillBuffer();
-                if (byteCount == 0)
+                writer.Write(activeBuffer.AsSpan(startPosition, readHead - startPosition));
+                if (await FillBuffer() == 0)
                 {
                     return false;
                 }
@@ -93,17 +120,62 @@ class SimpleBufferedStream
             if (currentByte == '\r')
             {
                 // Write up to \r into buffer
-                writer.Write(activeBuffer.AsSpan()[startPosition..(readHead-1)]);
+                writer.Write(activeBuffer.AsSpan(startPosition, readHead - startPosition - 1));
 
                 // Read 1 more byte
-                int nextByte = await ReadByteAsync();
-                if (nextByte != '\n')
+                if (await ReadByteAsync() != '\n')
                 {
                     return false;
                 }
                 return true;
             }
         }
+    }
+
+    public async Task<bool> ReadUntilCRLFStrict(IBufferWriter<byte> writer, int maxBytes)
+    {
+        // Cannot contain \n or \r by themselves
+        // Used for Simple Strings as they cant contain \n or \r
+        // Return true on successful read, false otherwise
+        int startPosition = readHead;
+        int currentByte;
+        while (maxBytes > 0)
+        {
+            if (readHead >= byteCount)
+            {
+                // Write current bytes into writer
+                writer.Write(activeBuffer.AsSpan(startPosition, readHead - startPosition));
+                if (await FillBuffer() == 0)
+                {
+                    return false;
+                }
+                startPosition = readHead;
+            }
+
+            currentByte = activeBuffer[readHead++];
+            // Shouldnt read \n without \r
+            if (currentByte == '\n')
+            {
+                return false;
+            }
+
+            if (currentByte == '\r')
+            {
+                // Write up to \r into buffer
+                writer.Write(activeBuffer.AsSpan(startPosition, readHead - startPosition - 1));
+
+                // Read 1 more byte
+                if (await ReadByteAsync() != '\n')
+                {
+                    return false;
+                }
+                return true;
+            }
+
+            maxBytes--;
+        }
+
+        return false;
     }
 
     public async Task<bool> ReadNBytes(int numBytes, IBufferWriter<byte> writer)
@@ -114,8 +186,7 @@ class SimpleBufferedStream
             // If buffer empty, fill it
             if (readHead >= byteCount)
             {
-                await FillBuffer();
-                if (byteCount == 0)
+                if (await FillBuffer() == 0)
                 {
                     return false;
                 }
@@ -123,7 +194,7 @@ class SimpleBufferedStream
 
             // Read as many bytes as we can
             int numBytesToRead = Math.Min(numBytes, byteCount - readHead);
-            writer.Write(activeBuffer.AsSpan()[readHead..(readHead + numBytesToRead)]);
+            writer.Write(activeBuffer.AsSpan(readHead, numBytesToRead));
             
             readHead += numBytesToRead;
             numBytes -= numBytesToRead;
@@ -138,9 +209,8 @@ class SimpleBufferedStream
         // Should only be used with a single reader
         if (readHead >= byteCount)
         {
-            await FillBuffer();
             // End of stream
-            if (byteCount == 0)
+            if (await FillBuffer() == 0)
             {
                 return -1; 
             }
@@ -155,9 +225,8 @@ class SimpleBufferedStream
         // Should only be used with a single reader
         if (readHead >= byteCount)
         {
-            await FillBuffer();
             // End of stream
-            if (byteCount == 0)
+            if (await FillBuffer() == 0)
             {
                 return -1; 
             }

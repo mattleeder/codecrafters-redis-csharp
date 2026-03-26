@@ -4,200 +4,20 @@ using System.Text;
 
 namespace RedisClone;
 
-abstract class RespValue
-{
-    public override abstract string ToString();
-}
-
-class RespSimpleString : RespValue
-{
-    public string Value { get; }
-
-    public RespSimpleString(string value)
-    {
-        Value = value;
-    }
-
-    public override string ToString()
-    {
-        return Value;
-    }
-}
-
-class RespSimpleError : RespValue
-{
-    public string Value { get; }
-
-    public RespSimpleError(string value)
-    {
-        Value = value;
-    }
-
-    public override string ToString()
-    {
-        return Value;
-    }
-}
-
-class RespInteger : RespValue
-{
-    public long Value { get; }
-
-    public RespInteger(long value)
-    {
-        Value = value;
-    }
-
-    public override string ToString()
-    {
-        return Value.ToString();
-    }
-}
-
-class RespBulkString : RespValue
-{
-    public string? Value { get; }
-
-    public RespBulkString(string? value)
-    {
-        Value = value;
-    }
-
-    public override string ToString()
-    {
-        return Value ?? "null";
-    }
-}
-
-class RespArray : RespValue
-{
-    public IReadOnlyList<RespValue>? Elements { get; }
-
-    public RespArray(List<RespValue> elements)
-    {
-        Elements = elements.AsReadOnly();
-    }
-
-    public override string ToString()
-    {
-        if (Elements == null)
-        {
-            return "RespArray[null]";
-        }
-        StringBuilder stringBuilder = new();
-        stringBuilder.Append($"RespArray[{Elements.Count}]");
-        foreach (RespValue value in Elements)
-        {
-            stringBuilder.Append(value.ToString());
-        }
-        return stringBuilder.ToString();
-    }
-}
-
-class RespNull : RespValue
-{
-    // Nothing to store
-    public override string ToString()
-    {
-        return "RespNull";
-    }
-}
-
-class RespBoolean : RespValue
-{
-    public bool Value { get; }
-
-    public RespBoolean(bool value)
-    {
-        Value = value;
-    }
-
-    public override string ToString()
-    {
-        return Value.ToString();
-    }
-}
-
-class RespDouble : RespValue
-{
-    public double Value { get; }
-
-    public RespDouble(double value)
-    {
-        Value = value;
-    }
-
-    public override string ToString()
-    {
-        return Value.ToString();
-    }
-}
-
-class RespBigNumber : RespValue
-{
-    public BigInteger Value { get; }
-
-    public RespBigNumber(BigInteger value)
-    {
-        Value = value;
-    }
-
-    public override string ToString()
-    {
-        return Value.ToString();
-    }
-}
-
-class RespBulkError : RespValue
-{
-    public string Value { get; }
-
-    public RespBulkError(string value)
-    {
-        Value = value;
-    }
-
-    public override string ToString()
-    {
-        return Value;
-    }
-}
-
-class RespVerbatimString : RespValue
-{
-    public string Encoding { get; }
-    public string Value { get; }
-
-    public RespVerbatimString(string encoding, string value)
-    {
-        Encoding = encoding;
-        Value = value;
-    }
-
-    public override string ToString()
-    {
-        return $"{Encoding}:{Value}";
-    }
-}
-
 class RespReaderException : Exception
 {
     public RespReaderException(string message) : base(message) {}
 }
 
+
 class RespReader
 {
     private readonly Encoding encoding;
 
-    public RespReader(Encoding textEncoding)
-    {
-        encoding = textEncoding;
-    }
-
-    static private async Task ReadUntilCRLFStrict(SimpleBufferedStream stream, IBufferWriter<byte> writer)
+    static private async Task ReadUntilCRLFStrict(SimpleBufferedStream stream, IBufferWriter<byte> writer, int maxBytes)
     {
         // Do not allow \r or \n by themselves
-        bool readSuccess = await stream.ReadUntilCRLFStrict(writer);
+        bool readSuccess = await stream.ReadUntilCRLFStrict(writer, maxBytes);
 
         if (!readSuccess)
         {
@@ -214,27 +34,27 @@ class RespReader
         }
     }
 
-    private async Task<string> ReadStringUntilCRLFStrict(SimpleBufferedStream stream)
+    private async Task<string> ReadStringUntilCRLFStrict(SimpleBufferedStream stream, int maxBytes)
     {
         ArrayBufferWriter<byte> writer = new();
-        await ReadUntilCRLFStrict(stream, writer);
+        await ReadUntilCRLFStrict(stream, writer, maxBytes);
         return encoding.GetString(writer.WrittenSpan);
     }
     private async Task<RespSimpleString> ReadSimpleString(SimpleBufferedStream stream)
     {
-        string value = await ReadStringUntilCRLFStrict(stream);
+        string value = await ReadStringUntilCRLFStrict(stream, CompileTimeConfiguration.MaxSimpleReadBytes);
         return new(value);
     }
 
     private async Task<RespSimpleError> ReadSimpleError(SimpleBufferedStream stream)
     {
-        string value = await ReadStringUntilCRLFStrict(stream);
+        string value = await ReadStringUntilCRLFStrict(stream, CompileTimeConfiguration.MaxSimpleReadBytes);
         return new(value);
     }
 
     private async Task<RespInteger> ReadInteger(SimpleBufferedStream stream)
     {
-        string numAsString = await ReadStringUntilCRLFStrict(stream);
+        string numAsString = await ReadStringUntilCRLFStrict(stream, CompileTimeConfiguration.MaxIntegerBytes);
         if (!long.TryParse(numAsString, out var value)) 
         {
             throw new RespReaderException($"Invalid integer: {numAsString}");
@@ -246,6 +66,16 @@ class RespReader
     {
         RespInteger length = await ReadInteger(stream);
         ArrayBufferWriter<byte> writer = new();
+
+        if (length.Value > int.MaxValue - 2)
+        {
+            throw new RespReaderException("Overflow for bulk string length");
+        }
+
+        if (length.Value + 2 > CompileTimeConfiguration.MaxReadBytes)
+        {
+            throw new RespReaderException($"Bulk string length {length.Value + 2} greater than allowed value {CompileTimeConfiguration.MaxReadBytes}");
+        }
 
         await ReadNBytes(stream, (int)length.Value + 2, writer); // + 2 for \r\n
         if (writer.WrittenSpan[^2] != '\r' || writer.WrittenSpan[^1] != '\n')
@@ -260,6 +90,12 @@ class RespReader
     {
         List<RespValue> value = new();
         RespInteger numElements = await ReadInteger(stream);
+
+        if (numElements.Value > CompileTimeConfiguration.MaxArrayElements)
+        {
+            throw new RespReaderException($"Array element count {numElements.Value} greater than allowed value {CompileTimeConfiguration.MaxArrayElements}");
+        }
+
         for (int i = 0; i < numElements.Value; i++)
         {
             RespValue respValue = await ReadValue(stream) ?? throw new RespReaderException("Unexpected EOF.");
@@ -283,7 +119,8 @@ class RespReader
 
     private async Task<RespBoolean> ReadBoolean(SimpleBufferedStream stream)
     {
-        string booleanString = await ReadStringUntilCRLFStrict(stream);
+        // #<t|f>\r\n
+        string booleanString = await ReadStringUntilCRLFStrict(stream, 3);
         bool value;
         if (booleanString == "t")
         {
@@ -299,7 +136,11 @@ class RespReader
         }
         return new(value);
     }
-
+    
+    public RespReader(Encoding textEncoding)
+    {
+        encoding = textEncoding;
+    }
 
     public async Task<RespValue?> ReadValue(SimpleBufferedStream stream)
     {
