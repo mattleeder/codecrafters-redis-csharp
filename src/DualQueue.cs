@@ -58,7 +58,7 @@ class DualQueue<T> where T : notnull
     {
         // sortedSet.Add(element) will return false if comparer returns 0
         // only true if ReferenceEquals(x, y)
-        // if uncaught linkedList and sortedSet would deviate
+        // if uncaught linkedList and sortedSet would desync
         bool added = sortedSet.Add(element);
         Debug.Assert(added, "Element already exists in DualQueue");
         nodeMap[element] = linkedList.AddLast(element);

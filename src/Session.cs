@@ -59,9 +59,9 @@ class SessionContextBuilder
 
     public static SessionContextFactory GetSessionContextFactory(ResponseWriterFactory responseWriterFactory)
     {
-        ResponseWriter responseWriter = responseWriterFactory();
         return (ipEndpoint, bufferedStream, commandExecutor, serverConfiguration) =>
         {
+            ResponseWriter responseWriter = responseWriterFactory();
             return new(responseWriter, ipEndpoint, bufferedStream, commandExecutor, serverConfiguration);
         };
     }

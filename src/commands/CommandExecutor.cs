@@ -48,7 +48,7 @@ class CommandExecutorException : Exception
 
 class CommandExecutor
 {
-    // Shared dictionary
+    // Shared dictionary - Only accessed from the executor loop -- not thread safe
     private readonly Dictionary<string, DualQueue<BlockedClient>> blockedClients = new();
     private readonly ResponseWriter writer;
     private readonly DatabaseContext context;

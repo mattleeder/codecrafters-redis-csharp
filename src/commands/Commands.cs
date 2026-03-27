@@ -293,7 +293,7 @@ class SetCommand : IExecutableCommand, IWrites
     public void Execute(DatabaseContext context, ResponseWriter writer)
     {
         DateTimeOffset? expiryTime = px != null
-            ? DateTimeOffset.Now.AddMilliseconds(px.Value)
+            ? DateTimeOffset.UtcNow.AddMilliseconds(px.Value)
             : null;
 
         context.Database.Set(key, value, expiryTime);

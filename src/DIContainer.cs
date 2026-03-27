@@ -13,11 +13,11 @@ class DIContainerBuilder
     private Func<DIContainer, Task>? run;
     // DIContainerBuilder is not thread safe but should not need to be
     // if we need thread safety, swap these for ConcurrentDictionary
-    private readonly Dictionary<Type, object> services;
+    private readonly Dictionary<Type, Lazy<object>> services;
     private readonly Dictionary<Type, Func<DIContainer, object>> factories;
     public DIContainerBuilder(
         Dictionary<Type, Func<DIContainer, object>> factories,
-        Dictionary<Type, object> services
+        Dictionary<Type, Lazy<object>> services
         )
     {
         this.run = null;
@@ -37,7 +37,7 @@ class DIContainerBuilder
     public void AddService<T>(T service) where T : notnull
     {
         Type type = typeof(T);
-        if (!services.TryAdd(type, service))
+        if (!services.TryAdd(type, new Lazy<object>(service)))
         {
             throw new DIContainerBuilderException($"Service of type '{type}' is already registered");
         }
@@ -55,10 +55,9 @@ class DIContainerBuilder
             throw new DIContainerBuilderException("'Action? run' must not be null");
         }
 
-        ConcurrentDictionary<Type, object> services = new();
         return new DIContainer(
             run,
-            services, 
+            new ConcurrentDictionary<Type, Lazy<object>>(services), 
             new ConcurrentDictionary<Type, Func<DIContainer, object>>(factories));
     }
 
@@ -71,13 +70,13 @@ class DIContainerException : Exception
 class DIContainer
 {
     private readonly Func<DIContainer, Task> run;
-    private readonly ConcurrentDictionary<Type, object> services;
+    private readonly ConcurrentDictionary<Type, Lazy<object>> services;
     private readonly ConcurrentDictionary<Type, Func<DIContainer, object>> factories;
     private readonly ThreadLocal<HashSet<Type>> resolving = new(() => new());
 
     public DIContainer(
         Func<DIContainer, Task> run,
-        ConcurrentDictionary<Type, object> services, 
+        ConcurrentDictionary<Type, Lazy<object>> services, 
         ConcurrentDictionary<Type, Func<DIContainer, object>> factories)
     {
         this.run = run;
@@ -106,7 +105,7 @@ class DIContainer
             // but the factory will still end up running twice which is wasted work
             // To minimise the wasted work we use Lazy<object> as it is cheaper
 
-            object service = services.GetOrAdd(type, _ => new Lazy<object>(() =>
+            Lazy<object> service = services.GetOrAdd(type, _ => new Lazy<object>(() =>
             {
                 // Try to build
                 if (!factories.TryGetValue(type, out Func<DIContainer, object>? factory))
@@ -123,8 +122,8 @@ class DIContainer
                 }
 
                 return instance;
-            }).Value);
-            return (T)service;
+            }));
+            return (T)service.Value;
         }
         finally
         {

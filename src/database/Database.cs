@@ -24,9 +24,9 @@ class RedisDatabase
 
         // null means never expires
         // technically we dont have to check for HasValue as
-        // null <= DateTimeOffset.Now returns false
+        // null <= DateTimeOffset.UtcNow returns false
         // but explicit checking is much clearer
-        if (entry.ExpiryTime.HasValue && entry.ExpiryTime.Value <= DateTimeOffset.Now)
+        if (entry.ExpiryTime.HasValue && entry.ExpiryTime.Value <= DateTimeOffset.UtcNow)
         {
             store.Remove(key);
             entry = null;
@@ -38,7 +38,7 @@ class RedisDatabase
 
     private static RedisStreamId ResolveId(long? ms, long? seq, RedisStreamId lastId)
     {
-        long resolvedMs = ms ?? DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        long resolvedMs = ms ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         long resolvedSeq = seq ?? (resolvedMs == lastId.MillisecondsTime ? lastId.SequenceNumber + 1 : 0);
         return new(resolvedMs, resolvedSeq);
     }
