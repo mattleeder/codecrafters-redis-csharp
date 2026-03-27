@@ -43,13 +43,22 @@ class ReplconfCommand : ISessionCommand
         writer.WriteSimpleString("OK");
     }
 
-    private void Acknowledgements(SessionContext session, string feature, ResponseWriter writer)
+    private async Task Acknowledgements(SessionContext session, string feature, ResponseWriter writer)
     {
         // REPLCONF ACK 0
         writer.WriteArrayHeader(3);
         writer.WriteBulkString("REPLCONF");
         writer.WriteBulkString("ACK");
-        writer.WriteBulkString("0");
+
+        TaskCompletionSource<byte[]> tcs = new();
+        PendingCommand getAck = new(
+            new GetAckCommand(),
+            tcs,
+            new RespNull()
+        );
+        await session.CommandExecutor.WriteCommandAsync(getAck);
+        
+        writer.WriteBytes(await tcs.Task);
     }
 
     public ReplconfCommand(string[] args)
@@ -58,7 +67,7 @@ class ReplconfCommand : ISessionCommand
         commandArgs = args[1];
     }
 
-    public ValueTask ExecuteOnSession(SessionContext session)
+    public async ValueTask ExecuteOnSession(SessionContext session)
     {
         ResponseWriter writer = session.ResponseWriter;
         switch (command.ToLowerInvariant())
@@ -70,13 +79,11 @@ class ReplconfCommand : ISessionCommand
                 Capabilities(session, commandArgs, writer);
                 break;
             case "getack":
-                Acknowledgements(session, commandArgs, writer);
+                await Acknowledgements(session, commandArgs, writer);
                 break;
             default:
                 throw new CommandParserException($"REPLCONF could not understand command '{command}'");
         }
-
-        return new();
     }
 }
 
@@ -96,7 +103,6 @@ class PSyncCommand : ISessionCommand
 
     public async ValueTask ExecuteOnSession(SessionContext session)
     {
-        ResponseWriter writer = session.ResponseWriter;
         if (replicationId == "?" && replicationOffset == -1)
         {         
             // The AddReplicaCommand will write the FULLRESYNC {ReplicationID} {ReplicationOffset}
@@ -116,6 +122,16 @@ class PSyncCommand : ISessionCommand
             // Once the command has been written to the queue we will return to
             // the session command handler which will write an empty array to the stream
             // which writes nothing and then returns
+
+            // This method could potentially be avoided by adding some state onto CommandPropagator
+            // that tracks whether the full resync string has been sent, and if it hasnt it wont
+            // process its command queue. We would need a way to communicate to the CommandPropagator
+            // either through a task or by moving its creation here and maintaining a reference to it.
+            // However, I'm unsure if the executor will need to stop in the future anyway during 
+            // synchronisation operations and replication shouldnt be a frequent process so we will
+            // leave it this way for now and revisit it at a later point.
+            
+            // @TODO: revisit this
         }
     }
 }
@@ -147,5 +163,15 @@ class AddReplicaCommand : IExecutorCommand
         WriteRDB(writer);
 
         await propgationInfo.Stream.WriteAsync(writer.Flush());
+    }
+}
+
+class GetAckCommand : IExecutorCommand
+{
+    public GetAckCommand() { }
+
+    public async ValueTask ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer)
+    {
+        writer.WriteBulkString($"{commandExecutor.ReplicationOffset}");
     }
 }
