@@ -65,6 +65,7 @@ class SessionException : Exception
 }
 class SessionContext
 {
+    public long ReplicationOffset { get; set; }
     public IPEndPoint IPEndPoint { get; }
     public SimpleBufferedStream BufferedStream { get; }
     public Stream UnderlyingStream { get; }

@@ -72,6 +72,7 @@ class CommandExecutor
     private readonly ChannelWriter<PendingCommand> channelWriter;
     private readonly ChannelReader<PendingCommand> channelReader;
     private readonly ILogger<CommandExecutor> logger;
+
     private async Task HandleCommand(PendingCommand pendingCommand)
     {
         // Tasks might block on multiple keys and so will be added to multiple queues
@@ -92,7 +93,7 @@ class CommandExecutor
             QueueBlockedCommand(pendingCommand);
             return;
         }
-
+        
         await Execute(pendingCommand);
 
         // Wake all possible commands
@@ -112,10 +113,8 @@ class CommandExecutor
         }
     }
 
-    private async Task PropagateCommand(PendingCommand pendingCommand)
+    private async Task PropagateCommand(ReadOnlyMemory<byte> serialisedCommand)
     {
-        ReadOnlyMemory<byte> serialisedCommand = SerialiseCommand(pendingCommand);
-        logger.LogInformation("Propagating: '{Command}'", pendingCommand.RespCommand.ToString());
         foreach (CommandPropagator commandPropagator in commandPropagators)
         {
             await commandPropagator.QueueCommandForPropagation(serialisedCommand);
@@ -145,7 +144,10 @@ class CommandExecutor
         // this could slow the executor down unneccessarily
         if (!caughtError && pendingCommand.Command is IWrites)
         {
-            await PropagateCommand(pendingCommand);
+            ReadOnlyMemory<byte> serialisedCommand = SerialiseCommand(pendingCommand);
+            logger.LogInformation("Propagating: '{Command}'", pendingCommand.RespCommand.ToString());
+            ReplicationOffset += serialisedCommand.Length;
+            await PropagateCommand(serialisedCommand);
         }
     }
 
@@ -235,8 +237,9 @@ class CommandExecutor
             // Command is not blocked and timer has not expired
             // Execute command and remove client from queue
             // Note that the client will remain in other queues
-            // and will be lazily cleaned up
+            // and will be lazily cleaned up            
             await Execute(blockedClient.PendingCommand);
+
             blockedQueue.TryPopNextByInsertion(out _);
 
             if (blockedClient.PendingCommand.Command is IWakesBlockedCommands wakingCommand)

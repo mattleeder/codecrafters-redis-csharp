@@ -3,7 +3,10 @@ using System.Text;
 
 namespace RedisClone;
 
-abstract record RespValue;
+abstract record RespValue
+{
+    public long BytesRead { get; init; }
+}
 record RespSimpleString(string Value) : RespValue;
 record RespSimpleError(string Value) : RespValue;
 record RespInteger(long Value) : RespValue;

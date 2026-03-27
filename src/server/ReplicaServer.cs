@@ -8,6 +8,7 @@ namespace RedisClone;
 class ReplicaServer : Server
 {
     private readonly TcpClient primaryConnection;
+    private SessionContext primarySession;
 
     private void ClosePrimaryConnection()
     {
@@ -51,6 +52,8 @@ class ReplicaServer : Server
         )
         .Build();
 
+        primarySession = session;
+
         await RunClientLoop(primaryConnection, session, RoutePrimaryCommand);
     }
 
@@ -64,6 +67,11 @@ class ReplicaServer : Server
         {
             await HandlePrimaryConnectionCommand(pendingCommand);
         }
+
+        ArrayBufferWriter<byte> lengthWriter = new();
+        respWriter.WriteValue(pendingCommand.RespCommand, lengthWriter);
+        primarySession.ReplicationOffset += lengthWriter.WrittenMemory.Length;
+        logger.LogInformation("Command: '{Resp Command}', Length: {Command Length}", pendingCommand.RespCommand, lengthWriter.WrittenMemory.Length);
     }
 
     private async Task RouteRegularCommand(PendingCommand pendingCommand, SessionContext session)

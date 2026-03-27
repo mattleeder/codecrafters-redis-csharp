@@ -49,16 +49,17 @@ class ReplconfCommand : ISessionCommand
         writer.WriteArrayHeader(3);
         writer.WriteBulkString("REPLCONF");
         writer.WriteBulkString("ACK");
+        writer.WriteBulkString($"{session.ReplicationOffset}");
 
-        TaskCompletionSource<byte[]> tcs = new();
-        PendingCommand getAck = new(
-            new GetAckCommand(),
-            tcs,
-            new RespNull()
-        );
-        await session.CommandExecutor.WriteCommandAsync(getAck);
+        // TaskCompletionSource<byte[]> tcs = new();
+        // PendingCommand getAck = new(
+        //     new GetAckCommand(),
+        //     tcs,
+        //     new RespNull()
+        // );
+        // await session.CommandExecutor.WriteCommandAsync(getAck);
         
-        writer.WriteBytes(await tcs.Task);
+        // writer.WriteBytes(await tcs.Task);
     }
 
     public ReplconfCommand(string[] args)
