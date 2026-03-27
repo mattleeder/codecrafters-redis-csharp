@@ -1,5 +1,14 @@
 namespace RedisClone;
 
+// Some records hold mutable references which is unusual for records
+// but we are never checking if records are equal so this has no real impact
+// be aware if checking for equality as the records will compare reference types
+// using reference equality, not by comparing their values
+// This would affect
+//  RedisList
+//  RedisHash
+//  RedisStream
+//  RedisStreamEntry
 abstract record RedisValue;
 record RedisString(string Value) : RedisValue;
 record RedisList(List<string> Values) : RedisValue;
@@ -40,6 +49,11 @@ abstract record XReadTopResult;
 record XReadTopSuccess(RedisStreamEntry StreamEntry) : XReadTopResult;
 record XReadTopEmpty : XReadTopResult;
 record XReadTopNotStream : XReadTopResult;
+
+abstract record IncrResult;
+record IncrSuccess(long Value) : IncrResult;
+record IncrNotString : IncrResult;
+record IncrParseFailed : IncrResult;
 
 
 record DatabaseEntry(RedisValue Value, DateTimeOffset? ExpiryTime);

@@ -193,5 +193,6 @@ abstract class Server : IDisposable
     public virtual void Dispose()
     {
         listener?.Dispose();
+        // @TODO: should signal executor and propagator to stop
     }
-};
+}

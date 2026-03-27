@@ -246,21 +246,11 @@ class CommandExecutor
         while (true)
         {
             using CancellationTokenSource cts = new(TimeSpan.FromMilliseconds(CompileTimeConfiguration.ClearTimerResolutionMs));
-            
-            // Read pending commands from channel
+
             try
             {
+                // Wait for commands to arrive in the channel
                 await channelReader.WaitToReadAsync(cts.Token);
-                if (channelReader.Completion.IsCompleted)
-                {
-                    logger.LogInformation("Draining remaining commands...");
-                    while (channelReader.TryRead(out PendingCommand? pendingCommand) && pendingCommand is not null)
-                    {
-                        await HandleCommand(pendingCommand);
-                    }
-                    logger.LogInformation("RunLoop exiting...");
-                    break;
-                }
             }
             // If a command has not arrived in Configuration.ClearTimerResolutionMs
             // then clear expired timers and loop
@@ -273,10 +263,23 @@ class CommandExecutor
             // Clear timers after every successful channel read
             ClearExpiredTimers();
 
+            // If a canellation has been requested, log that we are draining commands
+            if (channelReader.Completion.IsCompleted)
+            {
+                logger.LogInformation("Draining remaining commands...");
+            }
+
             // Handle all commands in channel
+            // On a cancellation request, this will drain all remaining commands from the channel
             while (channelReader.TryRead(out PendingCommand? pendingCommand) && pendingCommand is not null)
             {
                 await HandleCommand(pendingCommand);
+            }
+
+            if (channelReader.Completion.IsCompleted)
+            {
+                logger.LogInformation("RunLoop exiting...");
+                break;
             }
         }
     }

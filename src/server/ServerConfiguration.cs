@@ -21,7 +21,7 @@ public class ServerConfiguration
     private static string GenerateRandomString(int length)
     {
         const string chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-        Random random = new();
+        Random random = Random.Shared;
         char[] result = new char[length];
 
         for (int i = 0; i < length; i++)

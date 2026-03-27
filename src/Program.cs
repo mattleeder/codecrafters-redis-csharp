@@ -26,11 +26,11 @@ static class CompileTimeConfiguration
     public const int ClearTimerResolutionMs = 50;
 }
 
-class RunTimeConfiguration
+class RuntimeConfiguration
 {
     public ServerConfiguration ServerConfiguration;
 
-    public RunTimeConfiguration(ServerConfiguration serverConfiguration)
+    public RuntimeConfiguration(ServerConfiguration serverConfiguration)
     {
         ServerConfiguration = serverConfiguration;
     }
@@ -78,7 +78,7 @@ class Program
         
         return new(rootCommand, port, replicaOf);
     }
-    private static RunTimeConfiguration? ParseArguments(string[] args)
+    private static RuntimeConfiguration? ParseArguments(string[] args)
     {
         ServerConfiguration serverConfiguration = new();
         CommandDefinition commandDefinition = BuildCommandDefinition();
@@ -176,7 +176,7 @@ class Program
         }
     }
 
-    private static DIContainer CreateDIContainer(RunTimeConfiguration configuration)
+    private static DIContainer CreateDIContainer(RuntimeConfiguration configuration)
     {
         DIContainerBuilder containerBuilder = new(new(), new());
 
@@ -189,6 +189,7 @@ class Program
         
         containerBuilder.AddFactory<RedisDatabase>(_ => new RedisDatabase());
         
+        // Resp reader is fine to be a singleton as the only state is encoding
         containerBuilder.AddFactory<RespReader>(c => 
             new RespReader(c.GetService<Encoding>())
         );
@@ -317,7 +318,7 @@ class Program
     public static async Task<int> Main(string[] args)
     {
         // BenchmarkRunner.Run<DatabaseBenchmark>();
-        RunTimeConfiguration? configuration = ParseArguments(args);
+        RuntimeConfiguration? configuration = ParseArguments(args);
         if (configuration == null)
         {
             return 1;

@@ -2,6 +2,11 @@ namespace RedisClone;
 
 record CommandFlag (string Name, int ArgCount);
 
+class FlagParserException : Exception
+{
+    public FlagParserException(string message) : base(message) { }
+}
+
 class FlagParser
 {
     private readonly Dictionary<string, string[]> parsedFlags = new(StringComparer.OrdinalIgnoreCase);
@@ -29,6 +34,10 @@ class FlagParser
                 }
 
                 parsedFlags[flag.Name] = values;
+            }
+            else
+            {
+                throw new FlagParserException("Unknown flag");
             }
         }
     }

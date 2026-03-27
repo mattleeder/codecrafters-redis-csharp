@@ -54,10 +54,7 @@ static class CommandRegistry
             "SET",
             2,
             4,
-            new CommandFlag[]
-            {
-                new("PX", 1)
-            },
+            SetCommand.ValidFlags,
             args => new SetCommand(args)
             )},
 
@@ -145,10 +142,7 @@ static class CommandRegistry
             "XREAD",
             3, // treat "streams" as arg
             -1,
-            new CommandFlag[]
-            {
-                new("BLOCK", 1)
-            },
+            XReadCommand.ValidFlags,
             args => new XReadCommand(args)
         )},
 
@@ -267,6 +261,7 @@ class SetCommand : IExecutableCommand, IWrites
     private readonly string key;
     private readonly string value;
     private readonly int? px = null;
+    public static readonly CommandFlag[] ValidFlags = new CommandFlag[] {new("PX", 1)};
 
     public SetCommand(string[] args)
     {
@@ -276,8 +271,7 @@ class SetCommand : IExecutableCommand, IWrites
         value = args[1];
 
         // Parse flags
-        CommandInfo commandInfo = CommandRegistry.GetCommandInfo("SET");
-        FlagParser parsedFlags = new(args[2..], commandInfo.Flags);
+        FlagParser parsedFlags = new(args[2..], ValidFlags);
 
         if (parsedFlags.HasFlag("PX"))
         {
@@ -349,14 +343,14 @@ class IncrCommand : IExecutableCommand, IWrites
 
     public void Execute(DatabaseContext context, ResponseWriter writer)
     {
-        try
+        IncrResult result = context.Database.Incr(key);
+
+        if (result is not IncrSuccess success)
         {
-            long result = context.Database.Incr(key);
-            writer.WriteInteger(result);
+            writer.WriteSimpleError("ERR value is not an integer or out of range");
+            return;
         }
-        catch (RedisDatabaseException exception)
-        {
-            writer.WriteSimpleError(exception.Message);
-        }
+
+        writer.WriteInteger(success.Value);
     }
 }

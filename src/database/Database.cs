@@ -1,5 +1,3 @@
-// In-memory key-value database
-using System.Text;
 using System.Diagnostics.CodeAnalysis;
 
 namespace RedisClone;
@@ -10,6 +8,9 @@ class RedisDatabaseException : Exception
 }
 class RedisDatabase
 {
+    // This is not thread safe but as we are using a single threaded command executor
+    // this is fine. We must make sure that the command executor is the only thing to ever
+    // touch the database
     private readonly Dictionary<string, DatabaseEntry> store;
 
     private bool TryGetEntry(string key, [NotNullWhen(true)] out DatabaseEntry? entry)
@@ -378,27 +379,27 @@ class RedisDatabase
         return keys.Zip(starts, (key, start) => XReadSingleStream(key, start)).ToArray();
     }
 
-    public long Incr(string key)
+    public IncrResult Incr(string key)
     {
         if (!TryGetEntry(key, out DatabaseEntry? entry))
         {
             Set(key, "1", null);
-            return 1;
+            return new IncrSuccess(1);
         }
 
         if (entry.Value is not RedisString value)
         {
-            throw new RedisDatabaseException ("ERR value is not an integer or out of range");
+            return new IncrNotString();
         }
 
         if(!long.TryParse(value.Value, out long parsedLong))
         {
-            throw new RedisDatabaseException ("ERR value is not an integer or out of range");
+            return new IncrParseFailed();
         }
 
         parsedLong++;
         Set(key, parsedLong.ToString(), entry.ExpiryTime);
-        return parsedLong;
+        return new IncrSuccess(parsedLong);
     }
     
 }

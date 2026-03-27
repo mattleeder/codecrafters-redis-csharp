@@ -179,6 +179,7 @@ class XReadCommand : IBlockingCommand
     private IReadOnlyList<RedisStreamEntry>?[]? cachedStreams;
     public string[] BlockingKeys { get => keys; }
     public int WaitTimeMs { get => blockMilliseconds; }
+    public static readonly CommandFlag[] ValidFlags = new CommandFlag[] {new("BLOCK", 1)};
 
     private static RedisStreamId ParseId(string idString)
     {

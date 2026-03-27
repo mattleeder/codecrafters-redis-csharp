@@ -61,6 +61,9 @@ class SimpleBufferedStream
         }
     }
 
+    // The maxBytes overloads could be rolled into the original functions using
+    // a default of maxBytes = int.MaxValue, but I'd prefer to keep them separate
+    // for now
     public async Task<bool> ReadUntilByte(IBufferWriter<byte> writer, byte terminator, int maxBytes)
     {
         // @TODO: can we avoid checking after every byte?     
