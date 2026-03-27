@@ -1,3 +1,4 @@
+using System.Net;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 
@@ -46,21 +47,43 @@ class CommandExecutorException : Exception
     public CommandExecutorException(string message) : base(message) {}
 }
 
+
+
+delegate CommandPropagator CommandPropagatorFactory(
+    PropgationInfo propgationInfo,
+    CommandExecutor commandExecutor
+);
+
+record PropgationInfo (IPEndPoint IPEndPoint, Stream Stream);
+
 class CommandExecutor
 {
     // Shared dictionary - Only accessed from the executor loop -- not thread safe
+    public long ReplicationOffset { get; private set; }
+    public string ReplicationID { get; private set; }
     private readonly Dictionary<string, DualQueue<BlockedClient>> blockedClients = new();
+    private readonly LinkedList<CommandPropagator> commandPropagators = new();
+    private readonly Dictionary<IPEndPoint, LinkedListNode<CommandPropagator>> commandPropagatorNodeMap = new();
+    private readonly ChannelWriter<PropgationInfo> pendingReplicaChangeWriter;
+    private readonly ChannelReader<PropgationInfo> pendingReplicaChangeReader;
+    private readonly CommandPropagatorFactory propagatorFactory;
     private readonly ResponseWriter writer;
     private readonly DatabaseContext context;
     private readonly ChannelWriter<PendingCommand> channelWriter;
     private readonly ChannelReader<PendingCommand> channelReader;
-    private readonly CommandPropagator commandPropagator;
     private readonly ILogger<CommandExecutor> logger;
     private async Task HandleCommand(PendingCommand pendingCommand)
     {
         // Tasks might block on multiple keys and so will be added to multiple queues
         // check if the task has already been handled first
         if (pendingCommand.Tcs.Task.IsCompleted) {
+            return;
+        }
+
+        if (pendingCommand.Command is IExecutorCommand executorCommand)
+        {
+            await executorCommand.ExecuteOnExecutor(this, writer);
+            pendingCommand.Tcs.TrySetResult(writer.Flush());
             return;
         }
 
@@ -89,8 +112,20 @@ class CommandExecutor
         }
     }
 
+    private async Task PropagateCommand(PendingCommand pendingCommand)
+    {
+        ReadOnlyMemory<byte> serialisedCommand = SerialiseCommand(pendingCommand);
+        logger.LogInformation("Propagating: '{Command}'", pendingCommand.RespCommand.ToString());
+        foreach (CommandPropagator commandPropagator in commandPropagators)
+        {
+            await commandPropagator.QueueCommandForPropagation(serialisedCommand);
+        }
+    }
+
     private async Task Execute(PendingCommand pendingCommand)
     {
+        bool caughtError = true;
+
         if (pendingCommand.Command is not IExecutableCommand executableCommand)
         {
             throw new InvalidOperationException($"{pendingCommand.Command.GetType().Name} is a session command and must not be dispatched to the executor");
@@ -99,6 +134,7 @@ class CommandExecutor
         {
             executableCommand.Execute(context, writer);
             pendingCommand.Tcs.TrySetResult(writer.Flush());
+            caughtError = false;
         }
         finally
         {
@@ -107,9 +143,9 @@ class CommandExecutor
 
         // @TODO: should we await?
         // this could slow the executor down unneccessarily
-        if (pendingCommand.Command is IWrites)
+        if (!caughtError && pendingCommand.Command is IWrites)
         {
-            await commandPropagator.QueueCommandForPropagation(pendingCommand);
+            await PropagateCommand(pendingCommand);
         }
     }
 
@@ -216,19 +252,72 @@ class CommandExecutor
         blockedClients.Remove(blockedKey);
     }
 
+    private ReadOnlyMemory<byte> SerialiseCommand(PendingCommand command)
+    {
+        writer.WriteValue(command.RespCommand);
+        return writer.Flush();
+    }
+
+    private bool TryRemovePropagator(IPEndPoint ipEndPoint)
+    {
+        if (commandPropagatorNodeMap.TryGetValue(ipEndPoint, out LinkedListNode<CommandPropagator>? commandPropagatorNode))
+        {
+            // Remove propagator
+            logger.LogInformation("Removing {IPEndPoint} from propagation", ipEndPoint);
+            commandPropagators.Remove(commandPropagatorNode);
+            commandPropagatorNodeMap.Remove(ipEndPoint);
+            return true;
+        }
+        return false;
+    }
+
+    private async Task HandlePendingReplicaChanges()
+    {
+        // @TODO: Theoretically the command executor could be stalled by constantly queuing replicas
+        while (pendingReplicaChangeReader.TryRead(out PropgationInfo? propgationInfo))
+        {
+            if (!TryRemovePropagator(propgationInfo.IPEndPoint))
+            {
+                AddPropagator(propgationInfo);
+            }
+        }
+    }
+
     public CommandExecutor(
+        String replicationID,
+        long replicationOffset,
         ResponseWriter responseWriter,
-        DatabaseContext context, 
-        Channel<PendingCommand> channel, 
-        CommandPropagator commandPropagator, 
+        DatabaseContext context,
+        Channel<PropgationInfo> replicaChannel,
+        Channel<PendingCommand> commandChannel, 
+        CommandPropagatorFactory propagatorFactory, 
         ILoggerFactory loggerFactory)
     {
+        this.ReplicationID = replicationID;
+        this.ReplicationOffset = replicationOffset;
         this.writer = responseWriter;
         this.context = context;
-        this.channelReader = channel.Reader;
-        this.channelWriter = channel.Writer;
-        this.commandPropagator = commandPropagator;
+        this.pendingReplicaChangeWriter = replicaChannel.Writer;
+        this.pendingReplicaChangeReader = replicaChannel.Reader;
+        this.channelReader = commandChannel.Reader;
+        this.channelWriter = commandChannel.Writer;
+        this.propagatorFactory = propagatorFactory;
         this.logger = loggerFactory.CreateLogger<CommandExecutor>();
+    }
+
+    public void AddPropagator(PropgationInfo propgationInfo)
+    {
+        // @TODO: this being public is a bit of a sharp edge
+        // This should only be called from the executor, external calls should
+        // be made using IExecutorCommand and queuing this command for the executor to call
+        logger.LogInformation("Adding {IPEndPoint} to propagation", propgationInfo.IPEndPoint);
+        CommandPropagator newPropagator =  propagatorFactory(propgationInfo, this);
+        LinkedListNode<CommandPropagator> newNode = commandPropagators.AddLast(newPropagator);
+        commandPropagatorNodeMap[propgationInfo.IPEndPoint] = newNode;
+
+        Task propagatorTask = Task.Run(() => newPropagator.Run(), CancellationToken.None);
+        _ = propagatorTask.ContinueWith(t => logger.LogCritical("Propagator crashed: {Exception}", t.Exception),
+            TaskContinuationOptions.OnlyOnFaulted);
     }
 
     public async Task WriteCommandAsync(PendingCommand pendingCommand)
@@ -239,6 +328,11 @@ class CommandExecutor
     public ChannelWriter<PendingCommand> GetChannelWriter()
     {
         return channelWriter;
+    }
+
+    public async Task ToggleReplica(PropgationInfo propgationInfo)
+    {
+        await pendingReplicaChangeWriter.WriteAsync(propgationInfo);
     }
 
     public async Task Run()
@@ -266,19 +360,26 @@ class CommandExecutor
             // If a canellation has been requested, log that we are draining commands
             if (channelReader.Completion.IsCompleted)
             {
-                logger.LogInformation("Draining remaining commands...");
+                logger.LogInformation("Command executor draining remaining commands...");
             }
 
             // Handle all commands in channel
             // On a cancellation request, this will drain all remaining commands from the channel
             while (channelReader.TryRead(out PendingCommand? pendingCommand) && pendingCommand is not null)
             {
+                // Add or remove replicas first
+                await HandlePendingReplicaChanges();
                 await HandleCommand(pendingCommand);
             }
 
             if (channelReader.Completion.IsCompleted)
             {
-                logger.LogInformation("RunLoop exiting...");
+                logger.LogInformation("Command executor exiting...");
+                // Let the propagators know that they can drain and shutdown
+                foreach (CommandPropagator commandPropagator in commandPropagators)
+                {
+                    commandPropagator.CompleteWriting();
+                }
                 break;
             }
         }

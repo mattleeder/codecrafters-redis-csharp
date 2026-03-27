@@ -121,12 +121,13 @@ abstract class Server : IDisposable
                     }
 
                     RespValue? value = await respReader.ReadValue(session.BufferedStream);
+
                     
                     if (value == null)
                     {   
                         logger.LogInformation("Client disconnected");
                         break;
-                    }
+                    }                 
 
                     ICommand command = CommandParser.Parse(value);
                     TaskCompletionSource<byte[]> tcs = new();

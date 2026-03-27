@@ -22,7 +22,6 @@ class SessionContextBuilder
     private IPEndPoint ipEndPoint;
     private SimpleBufferedStream bufferedStream;
     private CommandExecutor commandExecutor;
-    private CommandPropagator? commandPropagator;
     private ServerConfiguration serverConfiguration;
 
     public SessionContextBuilder(
@@ -40,19 +39,12 @@ class SessionContextBuilder
         this.serverConfiguration = serverConfiguration;
     }
 
-    public SessionContextBuilder WithCommandPropagator(CommandPropagator commandPropagator)
-    {
-        this.commandPropagator = commandPropagator;
-        return this;
-    }
-
     public SessionContext Build()
     {
         return new(
             ipEndPoint, 
             bufferedStream, 
             commandExecutor, 
-            commandPropagator, 
             responseWriter, 
             serverConfiguration);
     }
@@ -77,7 +69,6 @@ class SessionContext
     public SimpleBufferedStream BufferedStream { get; }
     public Stream UnderlyingStream { get; }
     public CommandExecutor CommandExecutor { get; }
-    public CommandPropagator? CommandPropagator { get; }
     public ResponseWriter ResponseWriter { get; }
     public ServerConfiguration ServerConfiguration { get; }
     public bool IsTransactionActive { get; private set; }
@@ -88,7 +79,6 @@ class SessionContext
         IPEndPoint ipEndPoint,
         SimpleBufferedStream bufferedStream, 
         CommandExecutor commandExecutor,
-        CommandPropagator? commandPropagator,
         ResponseWriter responseWriter,
         ServerConfiguration serverConfiguration)
     {
@@ -96,7 +86,6 @@ class SessionContext
         BufferedStream = bufferedStream;
         UnderlyingStream = BufferedStream.UnderlyingStream;
         CommandExecutor = commandExecutor;
-        CommandPropagator = commandPropagator;
         ResponseWriter = responseWriter;
         ServerConfiguration = serverConfiguration;
         transactionCommands = new();

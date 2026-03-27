@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Text;
 
 namespace RedisClone;
@@ -84,6 +85,45 @@ class PSyncCommand : ISessionCommand
     private readonly string replicationId;
     private readonly long replicationOffset;
 
+    public PSyncCommand(string[] args)
+    {
+        replicationId = args[0];
+        
+        if (!long.TryParse(args[1], out replicationOffset)) {
+            throw new CommandParserException($"Could not parse {args[1]} as integer");
+        }
+    }
+
+    public async ValueTask ExecuteOnSession(SessionContext session)
+    {
+        ResponseWriter writer = session.ResponseWriter;
+        if (replicationId == "?" && replicationOffset == -1)
+        {         
+            // The AddReplicaCommand will write the FULLRESYNC {ReplicationID} {ReplicationOffset}
+            // {RDB file} directly to the stream, this is to ensure we return the exact offset after
+            // adding the new replica is processed while avoiding other commands being processed
+            // and propagated before the stream has been written to. This puts more work on the
+            // executor but is necessary for correctness
+            TaskCompletionSource<byte[]> tcs = new();
+            PendingCommand addReplica = new(
+                new AddReplicaCommand(new PropgationInfo(session.IPEndPoint, session.UnderlyingStream)),
+                tcs,
+                new RespNull()
+            );
+            await session.CommandExecutor.WriteCommandAsync(addReplica);
+
+            // We do not have to await the tcs as the stream is written directly
+            // Once the command has been written to the queue we will return to
+            // the session command handler which will write an empty array to the stream
+            // which writes nothing and then returns
+        }
+    }
+}
+
+class AddReplicaCommand : IExecutorCommand
+{
+    private readonly PropgationInfo propgationInfo;
+
     private void WriteRDB(ResponseWriter writer)
     {
         ArrayBufferWriter<byte> rdbFile = new();
@@ -94,34 +134,18 @@ class PSyncCommand : ISessionCommand
         writer.WriteRDB(rdbFile.WrittenSpan.ToArray());
     }
 
-    public PSyncCommand(string[] args)
+    public AddReplicaCommand(PropgationInfo propgationInfo)
     {
-        replicationId = args[0];
-        
-        if (!long.TryParse(args[1], out replicationOffset)) {
-            throw new CommandParserException($"Could not parse {args[1]} as integer");
-        }
+        this.propgationInfo = propgationInfo;
     }
 
-    public ValueTask ExecuteOnSession(SessionContext session)
+    public async ValueTask ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer)
     {
-        ResponseWriter writer = session.ResponseWriter;
-        if (replicationId == "?" && replicationOffset == -1)
-        {
-            writer.WriteSimpleString($"FULLRESYNC {session.ServerConfiguration.ReplicationId} {0}");
-            WriteRDB(writer);
+        commandExecutor.AddPropagator(propgationInfo);
 
-            // Command propagator will not be null on a primary server
-            // but will be on a replica, so we must do this in case a replica is sent a PSync command
-            // for some reason
-            if (session.CommandPropagator == null)
-            {
-                throw new InvalidOperationException("Command propagator is null when trying to add replica");
-            }
+        writer.WriteSimpleString($"FULLRESYNC {commandExecutor.ReplicationID} {commandExecutor.ReplicationOffset}");
+        WriteRDB(writer);
 
-            session.CommandPropagator.AddReplica(session.IPEndPoint, session.UnderlyingStream);
-            return new();
-        }
-        return new();
+        await propgationInfo.Stream.WriteAsync(writer.Flush());
     }
 }

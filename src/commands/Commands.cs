@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.CommandLine;
+
 namespace RedisClone;
 
 interface ICommand { }
@@ -5,6 +8,7 @@ interface IExecutableCommand : ICommand
 {
     void Execute(DatabaseContext context, ResponseWriter writer);
 }
+
 
 interface IWrites : IExecutableCommand { }
 
@@ -28,6 +32,12 @@ interface ISessionCommand : ICommand
     // Session Commands are never sent to the command executor and will throw an exception if they are
     // they may however dispatch commands to the executor see ExecCommand
     ValueTask ExecuteOnSession(SessionContext session);
+}
+
+interface IExecutorCommand : ICommand
+{
+    // These are commands that take in the executor itself to change its state e.g. AddReplicaCommand
+    ValueTask ExecuteOnExecutor(CommandExecutor executor, ResponseWriter writer);
 }
 
 static class CommandRegistry

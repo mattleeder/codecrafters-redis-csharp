@@ -54,7 +54,6 @@ sealed class CommandDefinition
 }
 
 record CommandChannels(Channel<PendingCommand> Executor, Channel<PendingCommand> Propagator);
-
 class Program
 {
     private static CommandDefinition BuildCommandDefinition()
@@ -115,34 +114,10 @@ class Program
             IPEndPoint endPoint = new(addresses[0], parsedPort);
             serverConfiguration.Role = ServerRole.Replica;
             serverConfiguration.PrimaryEndPoint = endPoint;
-            serverConfiguration.ReplicationId = null;
+            // serverConfiguration.ReplicationId = null;
         }
 
         return new(serverConfiguration);
-    }
-
-    private static CommandChannels CreateChannels()
-    {
-        // Propagator channel
-        // Only read by itself
-        // Only written to by Command Executor
-        // To uphold this invariant commandPropagator.QueueCommandForPropagation(pendingCommand);
-        // should only ever be called by the command executor
-        UnboundedChannelOptions propagatorChannelOptions = new()
-        {
-            SingleReader = true,
-            SingleWriter = true
-        };
-        Channel<PendingCommand> propagatorChannel = Channel.CreateUnbounded<PendingCommand>(propagatorChannelOptions);
-
-        // Executor channel
-        UnboundedChannelOptions executorChannelOptions = new()
-        {
-            SingleReader = true
-        };
-        Channel<PendingCommand> executorChannel = Channel.CreateUnbounded<PendingCommand>(executorChannelOptions);
-
-        return new(executorChannel, propagatorChannel);
     }
 
     private static void RegisterShutdownHandler(
@@ -228,29 +203,44 @@ class Program
             new TcpListener(IPAddress.Any, configuration.ServerConfiguration.Port)
         );
 
-        // Channels for executor and propagator
-        containerBuilder.AddFactory<CommandChannels>(_ =>
-            CreateChannels()
-        );
-
-        containerBuilder.AddFactory<CommandPropagator>(c =>
+        containerBuilder.AddFactory<CommandPropagatorFactory>(c =>
         {
-            var (Executor, Propagator) = c.GetService<CommandChannels>();
-            var responseWriterFactory = c.GetService<ResponseWriterFactory>();
-            var responseWriter = responseWriterFactory();
-            return new CommandPropagator(responseWriter, Propagator, c.GetService<ILoggerFactory>());
+            var loggerFactory = c.GetService<ILoggerFactory>();
+            return (propagationInfo, commandExecutor) =>
+            {
+                // New channel per propagator
+                UnboundedChannelOptions options = new() { SingleReader = true, SingleWriter = true };
+                var channel = Channel.CreateUnbounded<ReadOnlyMemory<byte>>(options);
+                return new CommandPropagator(propagationInfo, commandExecutor, channel, loggerFactory);
+            };
         });
+
 
         containerBuilder.AddFactory<CommandExecutor>(c =>
         {
-            var (Executor, Propagator) = c.GetService<CommandChannels>();
+            UnboundedChannelOptions replicaChannelOptions = new()
+            {
+                SingleReader = true
+            };
+            var replicaChannel = Channel.CreateUnbounded<PropgationInfo>(replicaChannelOptions);
+            
+            UnboundedChannelOptions pendingCommandChannelOptions = new()
+            {
+                SingleReader = true
+            };
+            var commandChannel = Channel.CreateUnbounded<PendingCommand>(pendingCommandChannelOptions);
+
             var responseWriterFactory = c.GetService<ResponseWriterFactory>();
             var responseWriter = responseWriterFactory();
+
             return new CommandExecutor(
+                configuration.ServerConfiguration.ReplicationId,
+                configuration.ServerConfiguration.ReplicationOffset,
                 responseWriter,
                 c.GetService<DatabaseContext>(),
-                Executor,
-                c.GetService<CommandPropagator>(),
+                replicaChannel,
+                commandChannel,
+                c.GetService<CommandPropagatorFactory>(),
                 c.GetService<ILoggerFactory>()
             );
         });
@@ -276,7 +266,6 @@ class Program
                     streamFactory,
                     config.ServerConfiguration,
                     c.GetService<CommandExecutor>(),
-                    c.GetService<CommandPropagator>(),
                     c.GetService<SessionContextFactory>()
                 );
             else

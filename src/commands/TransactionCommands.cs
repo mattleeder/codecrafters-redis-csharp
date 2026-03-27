@@ -30,12 +30,21 @@ class ExecCommand : ISessionCommand
         try
         {
             writer.WriteArrayHeader(session.TransactionQueueCount);
+
+            // Collect commands and dispatch all upfront
+            List<PendingCommand> commands = new(session.TransactionQueueCount);
             while (session.GetNextTransactionCommand(out PendingCommand? command))
             {
-                // @TODO: should dispatch all commands then wait for them to finish
                 await session.CommandExecutor.WriteCommandAsync(command);
-                byte[] result = await command.Tcs.Task;
-                writer.WriteBytes(result.ToArray());
+                commands.Add(command);
+            }
+
+            // Await all results
+            // Could also loop and await each command individually
+            byte[][] results = await Task.WhenAll(commands.Select(c => c.Tcs.Task));
+            foreach (byte[] result in results)
+            {
+                writer.WriteBytes(result);
             }
         }
         finally

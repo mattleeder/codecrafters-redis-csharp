@@ -32,7 +32,6 @@ record PrimaryServerDependencies(
     IStreamFactory StreamFactory,
     ServerConfiguration ServerConfiguration,
     CommandExecutor CommandExecutor,
-    CommandPropagator CommandPropagator,
     SessionContextFactory SessionContextFactory
 ) : ServerDependencies(
     Listener,

@@ -6,8 +6,6 @@ namespace RedisClone;
 
 class PrimaryServer : Server
 {
-    private readonly CommandPropagator commandPropagator;
-
     private async Task RouteCommand(PendingCommand pendingCommand, SessionContext session)
     {
         if (pendingCommand.Command is ISessionCommand sessionCommand)
@@ -34,25 +32,17 @@ class PrimaryServer : Server
             commandExecutor,
             serverConfiguration 
         )
-        .WithCommandPropagator(commandPropagator)
         .Build();
 
         await RunClientLoop(client, session, RouteCommand);
     }
 
-    public PrimaryServer(PrimaryServerDependencies deps) : base(deps)
-    {
-        commandPropagator = deps.CommandPropagator;
-    }
+    public PrimaryServer(PrimaryServerDependencies deps) : base(deps) { }
 
     public override async Task Run(CancellationToken cancellationToken = default)
     {
         Task executorTask = Task.Run(() => commandExecutor.Run(), CancellationToken.None);
         _ = executorTask.ContinueWith((antecedent) => logger.LogCritical("Executor crashed: {Exception}", antecedent.Exception),
-            TaskContinuationOptions.OnlyOnFaulted);
-
-        Task propagatorTask = Task.Run(() => commandPropagator.Run(), CancellationToken.None);
-        _ = propagatorTask.ContinueWith((antecedent) => logger.LogCritical("Propagator crashed: {Exception}", antecedent.Exception),
             TaskContinuationOptions.OnlyOnFaulted);
 
         await ListenForClients(cancellationToken);

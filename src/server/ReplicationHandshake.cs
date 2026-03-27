@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace RedisClone;
 
+// @TODO: need to validate the responses from the primary server
 static class ReplicationHandshake
 {
     static async public Task PerformHandshake(

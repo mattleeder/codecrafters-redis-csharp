@@ -8,7 +8,7 @@ public class ServerConfiguration
     public int Port { get; set; } = CompileTimeConfiguration.Port;
     public ServerRole Role { get; set; } = ServerRole.Primary;
     public IPEndPoint? PrimaryEndPoint { get; set; }
-    public string? ReplicationId { get; set; } = GenerateRandomString(40);
+    public string ReplicationId { get; set; } = GenerateRandomString(40);
     public long ReplicationOffset { get; set; } = 0;
     public Encoding Encoding { get; } = Encoding.UTF8;
     public string RoleString => Role switch
