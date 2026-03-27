@@ -50,16 +50,6 @@ class ReplconfCommand : ISessionCommand
         writer.WriteBulkString("REPLCONF");
         writer.WriteBulkString("ACK");
         writer.WriteBulkString($"{session.ReplicationOffset}");
-
-        // TaskCompletionSource<byte[]> tcs = new();
-        // PendingCommand getAck = new(
-        //     new GetAckCommand(),
-        //     tcs,
-        //     new RespNull()
-        // );
-        // await session.CommandExecutor.WriteCommandAsync(getAck);
-        
-        // writer.WriteBytes(await tcs.Task);
     }
 
     public ReplconfCommand(string[] args)
@@ -164,15 +154,5 @@ class AddReplicaCommand : IExecutorCommand
         WriteRDB(writer);
 
         await propgationInfo.Stream.WriteAsync(writer.Flush());
-    }
-}
-
-class GetAckCommand : IExecutorCommand
-{
-    public GetAckCommand() { }
-
-    public async ValueTask ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer)
-    {
-        writer.WriteBulkString($"{commandExecutor.ReplicationOffset}");
     }
 }

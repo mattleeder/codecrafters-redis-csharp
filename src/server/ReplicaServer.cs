@@ -8,7 +8,6 @@ namespace RedisClone;
 class ReplicaServer : Server
 {
     private readonly TcpClient primaryConnection;
-    private SessionContext primarySession;
 
     private void ClosePrimaryConnection()
     {
@@ -52,8 +51,6 @@ class ReplicaServer : Server
         )
         .Build();
 
-        primarySession = session;
-
         await RunClientLoop(primaryConnection, session, RoutePrimaryCommand);
     }
 
@@ -68,9 +65,17 @@ class ReplicaServer : Server
             await HandlePrimaryConnectionCommand(pendingCommand);
         }
 
-        ArrayBufferWriter<byte> lengthWriter = new();
-        respWriter.WriteValue(pendingCommand.RespCommand, lengthWriter);
-        primarySession.ReplicationOffset += lengthWriter.WrittenMemory.Length;
+        // This whole setup is kind of hacky, every SessionContext now tracks ReplicationOffset
+        // just so we can use it here. Its only 64 bits but still feels like theres a better way to do
+        // this. Same with creating a writer to measure the length.
+        
+        // ArrayBufferWriter<byte> lengthWriter = new();
+        // respWriter.WriteValue(pendingCommand.RespCommand, lengthWriter);
+        // session.ReplicationOffset += lengthWriter.WrittenMemory.Length;
+
+        session.ResponseWriter.WriteValue(pendingCommand.RespCommand);
+        session.ReplicationOffset += session.ResponseWriter.Flush().Length;
+
         logger.LogInformation("Command: '{Resp Command}', Length: {Command Length}", pendingCommand.RespCommand, lengthWriter.WrittenMemory.Length);
     }
 
