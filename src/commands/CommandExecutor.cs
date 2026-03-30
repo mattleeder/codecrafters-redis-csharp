@@ -323,6 +323,7 @@ class CommandExecutor
             logger.LogInformation("Removing {IPEndPoint} from propagation", ipEndPoint);
             commandPropagators.Remove(commandPropagatorNode);
             commandPropagatorNodeMap.Remove(ipEndPoint);
+            ReplicaOffsets.Remove(ipEndPoint);
             return true;
         }
         return false;
@@ -426,6 +427,16 @@ class CommandExecutor
                 current.PendingCommand.Tcs.TrySetResult(writer.Flush());
                 waitingClients.RemoveAt(i);
             }
+        }
+    }
+
+    public async Task SendGetAckToAllReplicas()
+    {
+        writer.WriteValue(RespCommands.ReplconfGetAck);
+        ReadOnlyMemory<byte> serialised = writer.Flush();
+        foreach (CommandPropagator propagator in commandPropagators)
+        {
+            await propagator.QueueCommandForPropagation(serialised);
         }
     }
 

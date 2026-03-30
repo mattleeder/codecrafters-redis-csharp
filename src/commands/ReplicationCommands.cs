@@ -212,14 +212,7 @@ class WaitCommand : IExecutorCommand
             return true;
         }
 
-        // Create a No-op pending command that sends REPLCONF GETACK * to all replicas
-        PendingCommand replconfCommand = new(
-            new NoOpCommand(),
-            new TaskCompletionSource<byte[]>(),
-            RespCommands.ReplconfGetAck
-        );
-
-        await commandExecutor.WriteCommandAsync(replconfCommand);
+        await commandExecutor.SendGetAckToAllReplicas();
 
         // Create a PendingWait 
         Task timerTask = Task.Delay(waitTimeMs);
@@ -234,16 +227,6 @@ class WaitCommand : IExecutorCommand
         // The PendingCommand task will be completed when the PendingWait gets picked up
         // Return false as we are handling the task completion (via PendingWait)
         return false;
-    }
-}
-
-class NoOpCommand : IWrites
-{
-    // This command does nothing, its purpose is to provide a way to propagate custom respCommands
-    // to replica servers
-    public void Execute(DatabaseContext context, ResponseWriter writer)
-    {
-        
     }
 }
 
