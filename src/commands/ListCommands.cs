@@ -158,8 +158,7 @@ class BLPopCommand : IBlockingCommand, IWrites
         // Mandatory args
         key = args[0];
 
-        bool parseWaitTimeSecondsSuccess = float.TryParse(args[1], out float waitTimeSeconds);
-        if (!parseWaitTimeSecondsSuccess)
+        if (!float.TryParse(args[1], out float waitTimeSeconds))
         {
             throw new CommandParserException($"BLPop failed to parse {args[1]} to int");
         }

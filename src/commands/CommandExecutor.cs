@@ -42,12 +42,37 @@ class BlockedClient
     }
 }
 
+class PendingWait
+{
+    public int NumReplicas { get; }
+    public long TargetOffset { get; }
+    public TaskCompletionSource<int> Tcs { get; }
+    public Task TimerTask { get; }
+    public PendingWait(
+        int numReplicas,
+        long targetOffset ,
+        TaskCompletionSource<int> tcs, 
+        Task timerTask)
+    {
+        NumReplicas = numReplicas;
+        TargetOffset = targetOffset;
+        Tcs = tcs;
+        TimerTask = timerTask;
+    }
+}
+
+class BiggestLongFirst : IComparer<long>
+{
+    public int Compare(long x, long y)
+    {
+        return -1 * x.CompareTo(y);
+    }
+}
+
 class CommandExecutorException : Exception
 {
     public CommandExecutorException(string message) : base(message) {}
 }
-
-
 
 delegate CommandPropagator CommandPropagatorFactory(
     PropgationInfo propgationInfo,
@@ -61,6 +86,9 @@ class CommandExecutor
     // Shared dictionary - Only accessed from the executor loop -- not thread safe
     public long ReplicationOffset { get; private set; }
     public string ReplicationID { get; private set; }
+    public Dictionary<IPEndPoint, long> ReplicaOffsets { get; } = new();
+    // @TODO: feels like there should be a better data structure for waitingClients
+    private readonly List<PendingWait> waitingClients = new();
     private readonly Dictionary<string, DualQueue<BlockedClient>> blockedClients = new();
     private readonly LinkedList<CommandPropagator> commandPropagators = new();
     private readonly Dictionary<IPEndPoint, LinkedListNode<CommandPropagator>> commandPropagatorNodeMap = new();
@@ -172,7 +200,7 @@ class CommandExecutor
         }
     }
 
-    private void ClearExpiredTimers()
+    private void ClearBlockedClients()
     {
         List<string> keysToRemove = new();
         foreach (var (key, queue) in blockedClients)
@@ -213,6 +241,28 @@ class CommandExecutor
         {
             blockedClients.Remove(key);
         }
+    }
+
+    private void ClearWaitingClients()
+    {
+        for (int i = waitingClients.Count - 1; i >= 0; i--)
+        {
+            PendingWait current = waitingClients[i];
+            if (current.TimerTask.IsCompleted)
+            {
+                // @TODO: we calculate this in CheckWaitingClients
+                // could we cache this somewhere?
+                int count = CountAcknowledged(current.TargetOffset);
+                current.Tcs.TrySetResult(count);
+                waitingClients.RemoveAt(i);
+            }
+        }
+    }
+
+    private void ClearExpiredTimers()
+    {
+        ClearBlockedClients();
+        ClearWaitingClients();
     }
 
     private async Task WakeBlockedCommands(string blockedKey, Queue<string> keysToWake)
@@ -274,7 +324,7 @@ class CommandExecutor
         return false;
     }
 
-    private async Task HandlePendingReplicaChanges()
+    private void HandlePendingReplicaChanges()
     {
         // @TODO: Theoretically the command executor could be stalled by constantly queuing replicas
         while (pendingReplicaChangeReader.TryRead(out PropgationInfo? propgationInfo))
@@ -338,6 +388,39 @@ class CommandExecutor
         await pendingReplicaChangeWriter.WriteAsync(propgationInfo);
     }
 
+    public void AddPendingWait(PendingWait pendingWait)
+    {
+        waitingClients.Add(pendingWait);
+    }
+
+    public int CountAcknowledged(long targetOffset)
+    {
+        int count = 0;
+        foreach (var (key, val) in ReplicaOffsets)
+        {
+            if (val >= targetOffset)
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public void CheckWaitingClients()
+    {
+        for (int i = waitingClients.Count - 1; i >= 0; i--)
+        {
+            PendingWait current = waitingClients[i];
+            int count = CountAcknowledged(current.TargetOffset);
+
+            if (count >= current.NumReplicas || current.TimerTask.IsCompleted)
+            {
+                current.Tcs.TrySetResult(count);
+                waitingClients.RemoveAt(i);
+            }
+        }
+    }
+
     public async Task Run()
     {
         while (true)
@@ -370,10 +453,13 @@ class CommandExecutor
             // On a cancellation request, this will drain all remaining commands from the channel
             while (channelReader.TryRead(out PendingCommand? pendingCommand) && pendingCommand is not null)
             {
+                // @TODO: revisit this
                 // Add or remove replicas first
-                await HandlePendingReplicaChanges();
+                HandlePendingReplicaChanges();
                 await HandleCommand(pendingCommand);
             }
+
+            // 
 
             if (channelReader.Completion.IsCompleted)
             {

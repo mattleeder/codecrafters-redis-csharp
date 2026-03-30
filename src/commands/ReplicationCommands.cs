@@ -1,6 +1,5 @@
 using System.Buffers;
-using System.Buffers.Binary;
-using System.Text;
+using System.Net;
 
 namespace RedisClone;
 
@@ -31,19 +30,20 @@ class InfoCommand : ISessionCommand
 class ReplconfCommand : ISessionCommand
 {
     private readonly string command;
-    private readonly string commandArgs;
+    private readonly string[] commandArgs;
 
-    private void ListeningPort(SessionContext session, string port, ResponseWriter writer)
+    private void ListeningPort(SessionContext session, ResponseWriter writer)
+    {
+        string port = commandArgs[0];
+        writer.WriteSimpleString("OK");
+    }
+
+    private void Capabilities(SessionContext session, ResponseWriter writer)
     {
         writer.WriteSimpleString("OK");
     }
 
-    private void Capabilities(SessionContext session, string feature, ResponseWriter writer)
-    {
-        writer.WriteSimpleString("OK");
-    }
-
-    private async Task Acknowledgements(SessionContext session, string feature, ResponseWriter writer)
+    private void Acknowledgements(SessionContext session, ResponseWriter writer)
     {
         // REPLCONF ACK 0
         writer.WriteArrayHeader(3);
@@ -52,10 +52,29 @@ class ReplconfCommand : ISessionCommand
         writer.WriteBulkString($"{session.ReplicationOffset}");
     }
 
+    private async Task ReceiveAck(SessionContext session)
+    {
+        if (!long.TryParse(commandArgs[0], out long offset))
+        {
+            throw new CommandParserException($"ReceiveAck could not parse {commandArgs[0]} as long");
+        }
+
+        // Update ReplicaOffsets in in command executor
+        UpdateAckCommand updateAckCommand = new(session.IPEndPoint, offset);
+
+        // Queue command
+        await session.CommandExecutor.WriteCommandAsync(new PendingCommand(
+            updateAckCommand,
+            new TaskCompletionSource<byte[]>(),
+            new RespNull()
+        ));
+
+    }
+
     public ReplconfCommand(string[] args)
     {
         command = args[0];
-        commandArgs = args[1];
+        commandArgs = args[1..^0];
     }
 
     public async ValueTask ExecuteOnSession(SessionContext session)
@@ -64,13 +83,16 @@ class ReplconfCommand : ISessionCommand
         switch (command.ToLowerInvariant())
         {
             case "listening-port":
-                ListeningPort(session, commandArgs, writer);
+                ListeningPort(session, writer);
                 break;
             case "capa":
-                Capabilities(session, commandArgs, writer);
+                Capabilities(session, writer);
                 break;
             case "getack":
-                await Acknowledgements(session, commandArgs, writer);
+                Acknowledgements(session, writer);
+                break;
+            case "ack":
+                await ReceiveAck(session);
                 break;
             default:
                 throw new CommandParserException($"REPLCONF could not understand command '{command}'");
@@ -155,4 +177,90 @@ class AddReplicaCommand : IExecutorCommand
 
         await propgationInfo.Stream.WriteAsync(writer.Flush());
     }
+}
+
+class WaitCommand : IExecutorCommand
+{
+    private int numReplicas;
+    private int waitTimeMs;
+
+    public WaitCommand(string[] args)
+    {
+        if(!int.TryParse(args[0], out numReplicas))
+        {
+            throw new CommandParserException($"WaitCommand failed to parse {args[0]} to int");
+        }
+
+        if(!int.TryParse(args[1], out waitTimeMs))
+        {
+            throw new CommandParserException($"WaitCommand failed to parse {args[1]} to int");
+        }
+    }
+
+    public async ValueTask ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer)
+    {
+        long targetOffset = commandExecutor.ReplicationOffset;
+
+        // Check is we already meet the threshold
+        int count = commandExecutor.CountAcknowledged(targetOffset);
+
+        if (count >= numReplicas || waitTimeMs == 0)
+        {
+            writer.WriteInteger(count);
+            return;
+        }
+
+        // Create a No-op pending command that sends REPLCONF GETACK * to all replicas
+        PendingCommand replconfCommand = new(
+            new NoOpCommand(),
+            new TaskCompletionSource<byte[]>(),
+            RespCommands.ReplconfGetAck
+        );
+
+        await commandExecutor.WriteCommandAsync(replconfCommand);
+
+        // Create a PendingWait 
+        TaskCompletionSource<int> tcs = new();
+        Task timerTask = Task.Delay(waitTimeMs);
+
+        commandExecutor.AddPendingWait(new PendingWait(
+            numReplicas,
+            targetOffset,
+            tcs,
+            timerTask
+        ));
+
+        // Once the task is completed, write the result
+        writer.WriteInteger(await tcs.Task);
+    }
+}
+
+class NoOpCommand : IWrites
+{
+    // This command does nothing, its purpose is to provide a way to propagate custom respCommands
+    // to replica servers
+    public void Execute(DatabaseContext context, ResponseWriter writer)
+    {
+        
+    }
+}
+
+class UpdateAckCommand : IExecutorCommand
+{
+    private IPEndPoint ipEndPoint;
+    private long offset;
+
+    public UpdateAckCommand(IPEndPoint ipEndPoint, long offset) {
+        this.ipEndPoint = ipEndPoint;
+        this.offset = offset;
+    }
+
+    public ValueTask ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer)
+    {
+        commandExecutor.ReplicaOffsets[ipEndPoint] = offset;
+        commandExecutor.CheckWaitingClients();
+        return new();
+    }
+
+
 }

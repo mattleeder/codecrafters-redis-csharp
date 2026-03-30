@@ -14,6 +14,8 @@ class ResponseWriter
     {
         this.respWriter = respWriter;
     }
+    public ReadOnlyMemory<byte> WrittenMemory => buffer.WrittenMemory;
+    public ReadOnlySpan<byte> WrittenSpan => buffer.WrittenSpan;
     public void WriteSimpleString(string value) => respWriter.WriteSimpleString(value, buffer);
     public void WriteSimpleError(string value) => respWriter.WriteSimpleError(value, buffer);
     public void WriteInteger(long value) => respWriter.WriteInteger(value, buffer);
@@ -29,8 +31,6 @@ class ResponseWriter
     public void WriteRDB(byte[] rdbFile) => respWriter.WriteRDB(rdbFile, buffer);
     public void WriteBytes(byte[] bytes) => buffer.Write(bytes);
     public byte[] GetBytes() => buffer.WrittenSpan.ToArray();
-    public ReadOnlyMemory<byte> WrittenMemory() => buffer.WrittenMemory;
-    public ReadOnlySpan<byte> WrittenSpan() => buffer.WrittenSpan;
     public byte[] Flush()
     {
         byte[] data = buffer.WrittenSpan.ToArray();

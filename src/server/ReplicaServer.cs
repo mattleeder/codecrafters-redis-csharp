@@ -67,16 +67,15 @@ class ReplicaServer : Server
 
         // This whole setup is kind of hacky, every SessionContext now tracks ReplicationOffset
         // just so we can use it here. Its only 64 bits but still feels like theres a better way to do
-        // this. Same with creating a writer to measure the length.
-        
-        // ArrayBufferWriter<byte> lengthWriter = new();
-        // respWriter.WriteValue(pendingCommand.RespCommand, lengthWriter);
-        // session.ReplicationOffset += lengthWriter.WrittenMemory.Length;
-
+        // this. Same with using the writer to measure the length. Perhaps we could track length
+        // of RespValue when they are made.
+        // @TODO: revisit this
         session.ResponseWriter.WriteValue(pendingCommand.RespCommand);
-        session.ReplicationOffset += session.ResponseWriter.Flush().Length;
+        int commandLength = session.ResponseWriter.WrittenSpan.Length;
+        session.ResponseWriter.Clear();
+        session.ReplicationOffset += commandLength;
 
-        logger.LogInformation("Command: '{Resp Command}', Length: {Command Length}", pendingCommand.RespCommand, lengthWriter.WrittenMemory.Length);
+        logger.LogInformation("Command: '{Resp Command}', Length: {Command Length}", pendingCommand.RespCommand, commandLength);
     }
 
     private async Task RouteRegularCommand(PendingCommand pendingCommand, SessionContext session)

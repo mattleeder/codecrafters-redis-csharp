@@ -210,6 +210,14 @@ static class CommandRegistry
             2,
             null,
             args => new PSyncCommand(args)
+        )},
+
+        {"WAIT", new (
+            "WAIT",
+            2,
+            2,
+            null,
+            args => new WaitCommand(args)
         )}
     };
 

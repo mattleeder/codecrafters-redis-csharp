@@ -54,9 +54,9 @@ abstract class Server : IDisposable
     {
         ResponseWriter writer = session.ResponseWriter;
         await sessionCommand.ExecuteOnSession(session);
-        await session.UnderlyingStream.WriteAsync(writer.WrittenMemory());
+        await session.UnderlyingStream.WriteAsync(writer.WrittenMemory);
 
-        logger.LogInformation("Server response: {response}", encoding.GetString(writer.WrittenSpan()));
+        logger.LogInformation("Server response: {response}", encoding.GetString(writer.WrittenSpan));
         writer.Clear();
     }
 
@@ -81,7 +81,7 @@ abstract class Server : IDisposable
             session.AddCommandToTransaction(pendingCommand);
             writer.WriteSimpleString("QUEUED");
         }
-        await session.UnderlyingStream.WriteAsync(writer.WrittenMemory());
+        await session.UnderlyingStream.WriteAsync(writer.WrittenMemory);
         writer.Clear();
         logger.LogInformation("Queueing command");
     }
