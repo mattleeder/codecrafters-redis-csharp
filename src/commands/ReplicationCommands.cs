@@ -200,7 +200,7 @@ class WaitCommand : IExecutorCommand
 
     public async ValueTask<bool> ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer, PendingCommand pendingCommand)
     {
-        long targetOffset = 0;// commandExecutor.ReplicationOffset;
+        long targetOffset = commandExecutor.ReplicationOffset;
 
         // Check is we already meet the threshold
         int count = commandExecutor.CountAcknowledged(targetOffset);
