@@ -46,17 +46,17 @@ class PendingWait
 {
     public int NumReplicas { get; }
     public long TargetOffset { get; }
-    public TaskCompletionSource<int> Tcs { get; }
+    public PendingCommand PendingCommand { get; }
     public Task TimerTask { get; }
     public PendingWait(
         int numReplicas,
         long targetOffset ,
-        TaskCompletionSource<int> tcs, 
+        PendingCommand pendingCommand, 
         Task timerTask)
     {
         NumReplicas = numReplicas;
         TargetOffset = targetOffset;
-        Tcs = tcs;
+        PendingCommand = pendingCommand;
         TimerTask = timerTask;
     }
 }
@@ -111,8 +111,11 @@ class CommandExecutor
 
         if (pendingCommand.Command is IExecutorCommand executorCommand)
         {
-            await executorCommand.ExecuteOnExecutor(this, writer);
-            pendingCommand.Tcs.TrySetResult(writer.Flush());
+            bool autoResolve = await executorCommand.ExecuteOnExecutor(this, writer, pendingCommand);
+            if (autoResolve)
+            {
+                pendingCommand.Tcs.TrySetResult(writer.Flush());
+            }
             return;
         }
 
@@ -253,7 +256,8 @@ class CommandExecutor
                 // @TODO: we calculate this in CheckWaitingClients
                 // could we cache this somewhere?
                 int count = CountAcknowledged(current.TargetOffset);
-                current.Tcs.TrySetResult(count);
+                writer.WriteInteger(count);
+                current.PendingCommand.Tcs.TrySetResult(writer.Flush());
                 waitingClients.RemoveAt(i);
             }
         }
@@ -337,7 +341,7 @@ class CommandExecutor
     }
 
     public CommandExecutor(
-        String replicationID,
+        string replicationID,
         long replicationOffset,
         ResponseWriter responseWriter,
         DatabaseContext context,
@@ -367,6 +371,8 @@ class CommandExecutor
         CommandPropagator newPropagator =  propagatorFactory(propgationInfo, this);
         LinkedListNode<CommandPropagator> newNode = commandPropagators.AddLast(newPropagator);
         commandPropagatorNodeMap[propgationInfo.IPEndPoint] = newNode;
+
+        ReplicaOffsets[propgationInfo.IPEndPoint] = ReplicationOffset;
 
         Task propagatorTask = Task.Run(() => newPropagator.Run(), CancellationToken.None);
         _ = propagatorTask.ContinueWith(t => logger.LogCritical("Propagator crashed: {Exception}", t.Exception),
@@ -408,6 +414,7 @@ class CommandExecutor
 
     public void CheckWaitingClients()
     {
+        logger.LogInformation("Checking waiting clients");
         for (int i = waitingClients.Count - 1; i >= 0; i--)
         {
             PendingWait current = waitingClients[i];
@@ -415,7 +422,8 @@ class CommandExecutor
 
             if (count >= current.NumReplicas || current.TimerTask.IsCompleted)
             {
-                current.Tcs.TrySetResult(count);
+                writer.WriteInteger(count);
+                current.PendingCommand.Tcs.TrySetResult(writer.Flush());
                 waitingClients.RemoveAt(i);
             }
         }

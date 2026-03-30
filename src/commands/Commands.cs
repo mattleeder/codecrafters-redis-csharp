@@ -37,7 +37,8 @@ interface ISessionCommand : ICommand
 interface IExecutorCommand : ICommand
 {
     // These are commands that take in the executor itself to change its state e.g. AddReplicaCommand
-    ValueTask ExecuteOnExecutor(CommandExecutor executor, ResponseWriter writer);
+    // Return false if the command will resolve the TCS itself (e.g. WAIT)
+    ValueTask<bool> ExecuteOnExecutor(CommandExecutor executor, ResponseWriter writer, PendingCommand pendingCommand);
 }
 
 static class CommandRegistry

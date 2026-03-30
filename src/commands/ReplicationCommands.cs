@@ -168,7 +168,7 @@ class AddReplicaCommand : IExecutorCommand
         this.propgationInfo = propgationInfo;
     }
 
-    public async ValueTask ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer)
+    public async ValueTask<bool> ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer, PendingCommand pendingCommand)
     {
         commandExecutor.AddPropagator(propgationInfo);
 
@@ -176,6 +176,7 @@ class AddReplicaCommand : IExecutorCommand
         WriteRDB(writer);
 
         await propgationInfo.Stream.WriteAsync(writer.Flush());
+        return true;
     }
 }
 
@@ -197,9 +198,9 @@ class WaitCommand : IExecutorCommand
         }
     }
 
-    public async ValueTask ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer)
+    public async ValueTask<bool> ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer, PendingCommand pendingCommand)
     {
-        long targetOffset = commandExecutor.ReplicationOffset;
+        long targetOffset = 0;// commandExecutor.ReplicationOffset;
 
         // Check is we already meet the threshold
         int count = commandExecutor.CountAcknowledged(targetOffset);
@@ -207,7 +208,8 @@ class WaitCommand : IExecutorCommand
         if (count >= numReplicas || waitTimeMs == 0)
         {
             writer.WriteInteger(count);
-            return;
+            // Return true so the executor resolves the task
+            return true;
         }
 
         // Create a No-op pending command that sends REPLCONF GETACK * to all replicas
@@ -220,18 +222,18 @@ class WaitCommand : IExecutorCommand
         await commandExecutor.WriteCommandAsync(replconfCommand);
 
         // Create a PendingWait 
-        TaskCompletionSource<int> tcs = new();
         Task timerTask = Task.Delay(waitTimeMs);
 
         commandExecutor.AddPendingWait(new PendingWait(
             numReplicas,
             targetOffset,
-            tcs,
+            pendingCommand,
             timerTask
         ));
 
-        // Once the task is completed, write the result
-        writer.WriteInteger(await tcs.Task);
+        // The PendingCommand task will be completed when the PendingWait gets picked up
+        // Return false as we are handling the task completion (via PendingWait)
+        return false;
     }
 }
 
@@ -247,19 +249,20 @@ class NoOpCommand : IWrites
 
 class UpdateAckCommand : IExecutorCommand
 {
-    private IPEndPoint ipEndPoint;
-    private long offset;
+    private readonly IPEndPoint ipEndPoint;
+    private readonly long offset;
 
     public UpdateAckCommand(IPEndPoint ipEndPoint, long offset) {
         this.ipEndPoint = ipEndPoint;
         this.offset = offset;
     }
 
-    public ValueTask ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer)
+    public ValueTask<bool> ExecuteOnExecutor(CommandExecutor commandExecutor, ResponseWriter writer, PendingCommand pendingCommand)
     {
+        Console.WriteLine($"UpdateAck {ipEndPoint}: {offset}");
         commandExecutor.ReplicaOffsets[ipEndPoint] = offset;
         commandExecutor.CheckWaitingClients();
-        return new();
+        return new(true);
     }
 
 
