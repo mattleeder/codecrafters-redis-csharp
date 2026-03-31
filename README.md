@@ -1,33 +1,51 @@
-[![progress-banner](https://backend.codecrafters.io/progress/redis/9629eb9f-7094-4c2e-a750-4d636df8df79)](https://app.codecrafters.io/users/codecrafters-bot?r=2qF)
+# Redis Clone
 
-This is a starting point for C# solutions to the
-["Build Your Own Redis" Challenge](https://codecrafters.io/challenges/redis).
+A from-scratch reimplementation of Redis in C# — an in-memory key-value store with support for leader-follower replication. Written as part of the CodeCrafters ["Build Your Own Redis" Challenge](https://codecrafters.io/challenges/redis).
 
-In this challenge, you'll build a toy Redis clone that's capable of handling
-basic commands like `PING`, `SET` and `GET`. Along the way we'll learn about
-event loops, the Redis protocol and more.
+## What it does
 
-**Note**: If you're viewing this repo on GitHub, head over to
-[codecrafters.io](https://codecrafters.io) to try the challenge.
+- In-memory key-value storage with support for strings, lists, and streams
+- Leader-follower replication — a primary instance propagates writes to replicas
+- Understands the RESP protocol, so standard Redis clients connect without modification
+- Handles concurrent clients via async I/O
 
-# Passing the first stage
+## Why I built it
 
-The entry point for your Redis implementation is in `src/Server.cs`. Study and
-uncomment the relevant code, and push your changes to pass the first stage:
+To understand how Redis actually works — how it handles replication, manages state across connections, and maintains performance with a single-threaded model. Building it from scratch in C# gave me a concrete understanding of event-driven architecture and distributed systems basics that reading docs alone never would.
 
-```sh
-git commit -am "pass 1st stage" # any msg
-git push origin master
+## Getting started
+
+```powershell
+# Clone the repo
+git clone https://github.com/mattleeder/codecrafters-redis-csharp
+cd codecrafters-redis-csharp
+
+# Run the server as leader (requires .NET 9+)
+dotnet run --project codecrafters-redis.csproj
+
+# Connect with the standard Redis CLI
+redis-cli -p 6379
 ```
 
-That's all!
+## Supported commands
 
-# Stage 2 & beyond
+- `PING` / `ECHO` / `TYPE`
+- `GET` / `SET`
+- `LPUSH` / `RPUSH` / `LRANGE` / `LLEN` / `LPOP` / `BLPOP`
+- `XADD` / `XRANGE` / `XREAD`
+- `INCR` / `MULTI` / `EXEC` / `DISCARD`
+- `INFO`
+- `REPLCONF` / `PSYNC` /  - Replication handshake
+- `WAIT`
 
-Note: This section is for stages 2 and beyond.
+## Architecture
 
-1. Ensure you have `dotnet (8.0)` installed locally
-1. Run `./your_program.sh` to run your Redis server, which is implemented in
-   `src/Server.cs`.
-1. Commit your changes and run `git push origin master` to submit your solution
-   to CodeCrafters. Test output will be streamed to your terminal.
+- **RESP parser** — a hand-rolled parser for Redis's serialisation protocol
+- **DI container** - a hand-rolled DI container to handle class dependencies on program start.
+- **Command dispatcher** — maps parsed commands to handler functions
+- **Command executor** - single threaded command execution avoids race conditions and locks
+- **Replication** — primary server propagates write commands to replica servers
+
+## What I learned
+
+How Redis keeps replication simple (it just replays commands), why single-threaded event loops beat thread-per-connection for I/O-bound work, and how much you can learn about a tool by trying to break it from the outside in.
